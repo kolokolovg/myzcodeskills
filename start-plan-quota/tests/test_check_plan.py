@@ -3,12 +3,14 @@
 import contextlib
 import io
 import json
+import os
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -19,6 +21,8 @@ NOW_MS = (READING + 600) * 1000  # the record is ten minutes old
 STARTS = READING - 3600
 ENDS = READING + 3 * 86400
 GRANT = 300_000_000
+OTHER_SESSION = "sess_other"
+TITLE = "Refactor the import pipeline"
 
 
 def plan(**overrides):
@@ -62,6 +66,25 @@ def runs(agent, count, tokens):
             for i in range(count)]
 
 
+def run(name, agent="fixer-start", parent=OTHER_SESSION, provider=cp.PROVIDER_ID, outcome=None,
+        started=NOW_MS - 20 * 60_000, active=NOW_MS - 1000, last="open", selection=True):
+    """One subagent run as the app records it from its first moment.
+
+    ``outcome`` is the session's ``last_outcome``; ``last`` is its last message:
+    ``open`` an assistant message still being written, ``done`` a completed one,
+    ``user`` an input, ``none`` no message after the prompt. ``selection`` says
+    whether the app stored the model selection of the launch.
+    """
+    return {"session": f"sess_subagent_agent_{name}", "parent": parent, "title": TITLE, "agent": "zcode-" + agent,
+            "provider": provider, "outcome": outcome, "started": started, "active": active, "last": last,
+            "selection": selection}
+
+
+def main_session(name, title, provider=cp.PROVIDER_ID, last="open", active=NOW_MS - 240_000):
+    """A session mid-step as the app records it; ``last`` is its last message, as in ``run``."""
+    return {"session": name, "title": title, "provider": provider, "last": last, "active": active}
+
+
 class CheckPlanTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -74,10 +97,29 @@ class CheckPlanTest(unittest.TestCase):
     def write_log(self, lines, name="2026-11-28.log"):
         (self.log_dir / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    def write_db(self, rows):
-        """rows: (session_id, query_source, agent, started_ms, tokens), all on the plan."""
+    def write_db(self, rows=(), runs=(), sessions=()):
+        """rows: (session_id, query_source, agent, started_ms, tokens), all on the plan;
+        runs: see ``run``; sessions: see ``main_session``."""
+        if not (rows or runs or sessions):
+            return
         db = sqlite3.connect(self.db_path)
         self.addCleanup(db.close)
+        selection = {"modelSelection": {"providerId": cp.PROVIDER_ID, "modelId": "GLM-5.3-Flash"}}
+
+        def pick(session, provider, at):
+            picked = dict(selection, modelSelection=dict(selection["modelSelection"], providerId=provider))
+            db.execute("insert into session_entry values (?, 'runtime/model_selection', ?, ?)",
+                       (session, json.dumps(picked), at))
+
+        def write_messages(session, agent, provider, started, active, last):
+            prompt = {"role": "user", "agent": agent, "modelSelection": {"providerId": provider}}
+            db.execute("insert into message values (?, 0, ?, ?)", (session, started, json.dumps(prompt)))
+            if last != "none":
+                message = {"open": {"role": "assistant", "time": {"created": active}},
+                           "done": {"role": "assistant", "time": {"created": active - 1000, "completed": active}},
+                           "user": {"role": "user", "time": {"created": active}}}[last]
+                db.execute("insert into message values (?, 5, ?, ?)", (session, active, json.dumps(message)))
+
         with db:
             db.execute("drop table if exists model_usage")
             db.execute("create table model_usage (session_id text, query_source text, provider_id text, "
@@ -85,11 +127,32 @@ class CheckPlanTest(unittest.TestCase):
             db.executemany("insert into model_usage values (?, ?, ?, ?, 'completed', ?, ?)",
                            [(session, source, cp.PROVIDER_ID, agent, started, tokens)
                             for session, source, agent, started, tokens in rows])
+            db.execute("drop table if exists message")
+            db.execute("create table message (session_id text, sequence integer, time_created integer, data text)")
+            db.execute("drop table if exists session_entry")
+            db.execute("create table session_entry (session_id text, type text, data text, time_created integer)")
+            db.execute("drop table if exists session")
+            db.execute("create table session (id text primary key, parent_id text, title text, task_type text, "
+                       "last_outcome text, time_created integer, time_updated integer)")
+            for spec in runs:
+                db.execute("insert or ignore into session values (?, null, ?, 'interactive', 'completed', ?, ?)",
+                           (spec["parent"], TITLE, spec["started"], spec["active"]))
+                db.execute("insert or ignore into session values (?, ?, ?, 'subagent_child', ?, ?, ?)",
+                           (spec["session"], spec["parent"], "Project: /workspace/app",
+                            spec["outcome"], spec["started"], spec["active"]))
+                if spec["selection"]:
+                    pick(spec["session"], spec["provider"], spec["started"])
+                write_messages(spec["session"], spec["agent"], spec["provider"], spec["started"], spec["active"], spec["last"])
+            for spec in sessions:
+                db.execute("insert into session values (?, null, ?, 'interactive', null, ?, ?)",
+                           (spec["session"], spec["title"], spec["active"] - 3600_000, spec["active"]))
+                pick(spec["session"], spec["provider"], spec["active"] - 3600_000)
+                write_messages(spec["session"], "zcode-agent", spec["provider"], spec["active"] - 3600_000,
+                               spec["active"], spec["last"])
 
-    def check(self, lines, agents=(), rows=(), now_ms=NOW_MS, model=cp.DEFAULT_MODEL):
+    def check(self, lines, agents=(), rows=(), runs=(), sessions=(), now_ms=NOW_MS, model=cp.DEFAULT_MODEL):
         self.write_log(lines)
-        if rows:
-            self.write_db(rows)
+        self.write_db(rows, runs, sessions)
         return cp.evaluate(self.log_dir, self.db_path, list(agents), model, 4, now_ms)
 
     def test_active_plan_admits_the_twin(self):
@@ -121,6 +184,118 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual("active", self.check(lines, ["researcher"], rows).state)
         batch = self.check(lines, ["researcher", "fuzzer-start"], rows)
         self.assertEqual(("too_thin", ("researcher", "fuzzer")), (batch.state, batch.launch_types()))
+
+    def test_running_agents_in_another_session_take_the_slots(self):
+        lines = [line(response([plan()], [balance()]))]
+        verdict = self.check(lines, ["explorer", "fixer", "fuzzer"], runs=[run("a"), run("b", agent="explorer-start")])
+        self.assertEqual(("active", True, 1), (verdict.state, verdict.usable, verdict.twins))
+        self.assertEqual(("explorer-start", "fixer", "fuzzer"), verdict.launch_types())
+        self.assertEqual(("fixer-start", "explorer-start"), tuple(running.name for running in verdict.running))
+
+    def test_full_plan_means_the_regular_agents(self):
+        lines = [line(response([plan()], [balance()]))]
+        verdict = self.check(lines, ["fixer", "fuzzer"], runs=[run(n) for n in "abc"])
+        self.assertEqual(("busy", False, 0), (verdict.state, verdict.usable, verdict.twins))
+        self.assertEqual(("fixer", "fuzzer"), verdict.launch_types())
+        self.assertEqual(3, len(verdict.running))
+
+    def test_a_run_is_counted_from_its_first_moment(self):
+        lines = [line(response([plan()], [balance()]))]
+        # no model request has completed yet: only the session, its model selection and the prompt exist
+        verdict = self.check(lines, ["explorer", "fixer"], runs=[run("fresh", last="none"), run("b")])
+        self.assertEqual(("explorer-start", "fixer"), verdict.launch_types())
+        self.assertEqual("fixer-start", verdict.running[0].name)
+
+    def test_main_session_on_the_plan_takes_a_slot_too(self):
+        lines = [line(response([plan()], [balance()]))]
+        sessions = [main_session("sess_flash", "Check the staging build"),
+                    main_session("sess_paid", "Verify the specs", provider="account:zai-individual-coding-plan"),
+                    main_session("sess_idle", "Index the archive", last="done"),
+                    main_session("sess_gone", "Old work", active=NOW_MS - 2 * 3600_000)]
+        verdict = self.check(lines, ["explorer", "fixer"], runs=[run("a"), run("b")], sessions=sessions)
+        self.assertEqual(("busy", ("explorer", "fixer")), (verdict.state, verdict.launch_types()))
+        self.assertEqual(["fixer-start", "fixer-start", "main session"], [stream.name for stream in verdict.running])
+
+    def test_the_calling_session_counts_when_it_runs_on_the_plan(self):
+        mine = main_session("sess_mine", "Check the staging build")
+        verdict = self.check([line(response([plan()], [balance()]))], ["explorer", "fixer"], sessions=[mine])
+        self.assertEqual((("explorer-start", "fixer-start"), 1), (verdict.launch_types(), len(verdict.running)))
+        _, out = self.report(["explorer", "fixer"], sessions=[mine], session="sess_mine")
+        self.assertIn("    main session   for 4 min 0 s  this session\n", out)
+
+    def test_finished_interrupted_and_paid_runs_are_not_counted(self):
+        lines = [line(response([plan()], [balance()]))]
+        finished = [run("done", outcome="completed", last="done"), run("stopped", outcome="interrupted", last="user"),
+                    run("paid", provider="account:zai-individual-coding-plan", agent="zcode-hunter")]
+        verdict = self.check(lines, ["explorer", "fixer"], runs=finished)
+        self.assertEqual(((), 0, ("explorer-start", "fixer-start")), (verdict.running, verdict.stalled, verdict.launch_types()))
+
+    def test_unfinished_run_silent_for_too_long_is_not_counted(self):
+        lines = [line(response([plan()], [balance()]))]
+        orphan = run("orphan", active=NOW_MS - 2 * 3600_000)
+        verdict = self.check(lines, ["explorer"], runs=[orphan])
+        self.assertEqual(((), 1, ("explorer-start",)), (verdict.running, verdict.stalled, verdict.launch_types()))
+        _, out = self.report(["explorer"], runs=[orphan])
+        self.assertIn("note:      1 unfinished stream is on the plan, silent for over 30 min, and not counted", out)
+
+    def test_an_unfinished_run_counts_until_it_goes_quiet(self):
+        lines = [line(response([plan()], [balance()]))]
+        edge = NOW_MS - cp.STALE_AFTER_MS
+        inside = [dict(run("edge"), active=edge + 1000), run("b"), run("c")]
+        outside = [dict(run("edge"), active=edge - 1000), run("b"), run("c")]
+        self.assertEqual(("explorer",), self.check(lines, ["explorer"], runs=inside).launch_types())
+        self.assertEqual(("explorer-start",), self.check(lines, ["explorer"], runs=outside).launch_types())
+
+    def test_agent_continued_after_it_finished_is_counted(self):
+        lines = [line(response([plan()], [balance()]))]
+        again = run("again", outcome="completed")  # the old outcome stays while the new turn runs
+        verdict = self.check(lines, ["explorer", "fixer"], runs=[again, run("b"), run("c")])
+        self.assertEqual(("explorer", "fixer"), verdict.launch_types())
+
+    def test_plan_of_a_run_is_read_from_its_requests_when_no_selection_is_stored(self):
+        lines = [line(response([plan()], [balance()]))]
+        first = run("first", selection=False)
+        rows = [(first["session"], "subagent", first["agent"], NOW_MS - 5000, 1000)]
+        verdict = self.check(lines, ["explorer", "fixer"], rows=rows, runs=[first, run("b")])
+        self.assertEqual(("explorer-start", "fixer"), verdict.launch_types())
+
+    def test_report_says_whose_agents_are_running(self):
+        mine = run("mine", parent="sess_mine")
+        code, out = self.report(["explorer", "fixer"], runs=[mine, run("theirs")], session="sess_mine")
+        self.assertEqual(cp.EXIT_TWIN, code)
+        self.assertIn("  running:   2 of 3 slots taken\n"
+                      "    fixer-start    for 20 min 0 s  this session\n"
+                      f'    fixer-start    for 20 min 0 s  session "{TITLE}"\n', out)
+        self.assertIn("note:      2 of 3 slots are taken, so fixer runs on the paid plan", out)
+        self.assertEqual("verdict: launch explorer-start, fixer", out.splitlines()[-1])
+
+    def test_full_plan_report_names_the_regular_agents(self):
+        code, out = self.report(["fixer"], runs=[run(n) for n in "abc"])
+        self.assertEqual(cp.EXIT_REGULAR, code)
+        self.assertIn("start plan: BUSY", out)
+        self.assertIn("running:   3 of 3 slots taken", out)
+        self.assertIn("note:      3 streams are already open on the plan and it carries 3 at most", out)
+        self.assertEqual("verdict: launch fixer", out.splitlines()[-1])
+
+    def test_json_report_lists_the_running_agents(self):
+        _, out = self.report(["explorer", "fixer"], runs=[run("a"), run("b")], json_report=True)
+        data = json.loads(out)
+        self.assertEqual({"limit": 3, "taken": 2, "free": 1}, data["slots"])
+        self.assertEqual(["fixer-start", "fixer-start"], [item["name"] for item in data["running"]])
+        self.assertEqual(("agent", OTHER_SESSION, TITLE),
+                         (data["running"][0]["kind"], data["running"][0]["owner"], data["running"][0]["owner_title"]))
+        self.assertEqual(["explorer-start", "fixer"], data["launch"])
+
+    def report(self, agents, runs=(), sessions=(), session=None, json_report=False):
+        """Exit code and output of the script run for ``agents``; ``session`` is the session it runs in."""
+        self.write_log([line(response([plan()], [balance()]))])
+        self.write_db(runs=runs, sessions=sessions)
+        argv = agents + ["--log-dir", str(self.log_dir), "--db", str(self.db_path)] + (["--json"] if json_report else [])
+        environment = {"ZCODE_SESSION_ID": session} if session else {}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(out):
+            code = cp.main(argv, now_ms=NOW_MS)
+        return code, out.getvalue()
 
     def test_no_plan(self):
         verdict = self.check([line(response([], []))])

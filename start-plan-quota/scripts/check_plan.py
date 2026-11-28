@@ -7,7 +7,11 @@ plan since, compares the rest with what the requested agents usually consume,
 and names the subagent type to launch: the ``-start`` twin that runs on the
 free plan, or the regular agent that runs on the paid coding plan.
 
-Exit codes: 0 launch the ``-start`` twin, 1 launch the regular agent,
+The plan carries three streams at once wherever they were opened, so the script
+counts the streams already open on it in every session and gives the free plan
+only to as many of the requested agents as fit.
+
+Exit codes: 0 at least one ``-start`` twin, 1 the regular agents,
 2 cannot tell.
 """
 
@@ -27,11 +31,17 @@ DEFAULT_MODEL = "glm-5.3-flash"
 TWIN_SUFFIX = "-start"
 AGENT_DB_PREFIX = "zcode-"
 
-# Plan units charged per token counted by ZCode. Measured over five grants in
-# November 2026: 1.13 to 1.40, cache reads are not discounted.
+# Plan units charged per token counted by ZCode. Measured over several grants
+# in November 2026: 1.13 to 1.40, cache reads are not discounted.
 METERING_FACTOR = 1.3
 # A launch is admitted when the remainder covers this share of the agent's past runs.
 APPETITE_QUANTILE = 0.9
+# Agents the plan carries at once; a fourth is refused with ``user concurrency limit exceeded``.
+MAX_PARALLEL = 3
+# An unfinished run that wrote nothing for this long is not believed alive: the app
+# was closed or restarted before it could record the outcome. A living run can stay
+# silent for one model request (13 minutes seen) or one tool call (10 minutes at most).
+STALE_AFTER_MS = 30 * 60 * 1000
 
 DONE_LABEL = "billing/balance 请求完成 "
 FAIL_LABEL = "billing/balance 请求失败 "
@@ -76,6 +86,19 @@ class Need:
 
 
 @dataclass(frozen=True)
+class Stream:
+    """A model stream open on the plan: a subagent run at work or a session mid-step."""
+
+    session: str
+    kind: str  # ``agent`` for a subagent run, ``session`` for anything else
+    name: str  # what the report calls it: the agent type or ``main session``
+    owner: str  # the session it belongs to: the run's parent, or the session itself
+    owner_title: str
+    opened_ms: int  # when the run started or the step opened
+    active_ms: int  # last write to the session
+
+
+@dataclass(frozen=True)
 class Verdict:
     state: str
     reason: str
@@ -84,13 +107,15 @@ class Verdict:
     reading: Reading
     spent_since: int | None  # tokens ZCode counted on the plan after the reading
     needs: tuple[Need, ...]
+    running: tuple[Stream, ...]  # streams open on the plan, from every session
+    stalled: int  # unfinished streams on the plan silent for too long to be believed alive
     now_ms: int
     usable: bool
+    twins: int  # how many of ``agents`` the plan carries: the first ones
 
     def launch_types(self) -> tuple:
-        """Subagent types to launch: the twins on a usable plan, the regular ones otherwise."""
-        suffix = TWIN_SUFFIX if self.usable else ""
-        return tuple(agent + suffix for agent in self.agents)
+        """Subagent types to launch: the first ``twins`` agents as twins, the rest on the paid plan."""
+        return tuple(agent + (TWIN_SUFFIX if i < self.twins else "") for i, agent in enumerate(self.agents))
 
 
 def _items(value) -> list[dict]:
@@ -297,21 +322,92 @@ def base_name(agent: str) -> str:
     return agent[: -len(TWIN_SUFFIX)] if agent.endswith(TWIN_SUFFIX) else agent
 
 
+# One row per session that may have a stream open. The plan is read from the
+# model selection stored at launch or chosen later, the agent type from the
+# prompt message; both exist before the first model request completes.
+STREAMS_SQL = """
+select s.id, s.task_type, coalesce(s.parent_id, ''), coalesce(p.title, ''), s.title,
+       s.time_created, s.time_updated, s.last_outcome,
+       coalesce((select case when json_valid(e.data) then json_extract(e.data, '$.modelSelection.providerId') end
+                  from session_entry e where e.session_id = s.id and e.type = 'runtime/model_selection'
+                  order by e.time_created desc limit 1),
+                (select m.provider_id from model_usage m where m.session_id = s.id
+                  order by m.started_at desc limit 1), ''),
+       coalesce((select case when json_valid(m.data) then json_extract(m.data, '$.agent') end from message m
+                  where m.session_id = s.id
+                    and case when json_valid(m.data) then json_extract(m.data, '$.agent') end is not null
+                  order by m.sequence limit 1),
+                (select m.agent from model_usage m where m.session_id = s.id
+                  order by m.started_at desc limit 1), ''),
+       (select case when json_valid(m.data) then json_extract(m.data, '$.role') end from message m
+          where m.session_id = s.id order by m.sequence desc limit 1),
+       (select case when json_valid(m.data) then json_extract(m.data, '$.time.completed') end from message m
+          where m.session_id = s.id order by m.sequence desc limit 1),
+       (select case when json_valid(m.data) then json_extract(m.data, '$.time.created') end from message m
+          where m.session_id = s.id order by m.sequence desc limit 1)
+from session s left join session p on p.id = s.parent_id
+where (s.task_type = 'subagent_child' and s.last_outcome is null) or s.time_updated > ?
+"""
+
+
+def active_streams(db_path: Path, now_ms: int) -> tuple[list[Stream], int] | None:
+    """``(streams open on the plan, unfinished ones silent for too long)``; ``None`` when unknown.
+
+    A session has a stream open while its last message is an assistant message
+    that has not completed. A subagent run counts from the moment it starts:
+    its outcome is written when its turn ends, and an agent continued later
+    keeps the old outcome while the new turn runs.
+    """
+    db = _open_db(db_path)
+    if db is None:
+        return None
+    try:
+        rows = db.execute(STREAMS_SQL, (now_ms - STALE_AFTER_MS,)).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        db.close()
+    live, stalled = [], 0
+    for session, kind, parent, parent_title, title, created, active, outcome, provider, agent, role, completed, opened in rows:
+        step_open = role == "assistant" and completed is None
+        if provider != PROVIDER_ID or not (step_open or (kind == "subagent_child" and outcome is None)):
+            continue
+        if active <= now_ms - STALE_AFTER_MS:
+            stalled += 1
+        elif kind == "subagent_child":
+            live.append(Stream(session, "agent", agent.removeprefix(AGENT_DB_PREFIX) or "?", parent, parent_title, created, active))
+        else:
+            name = "main session" if kind in ("interactive", "fork") else kind.replace("_", " ")
+            live.append(Stream(session, "session", name, session, title, opened or created, active))
+    live.sort(key=lambda stream: stream.opened_ms)
+    return live, stalled
+
+
 def decide(reading: Reading, plan: Plan, agents: list[str], needs: tuple[Need, ...],
-           spent: int | None, now_ms: int) -> Verdict:
-    state, reason = plan.state, plan.reason
+           spent: int | None, running: tuple[Stream, ...], stalled: int, now_ms: int) -> Verdict:
+    state, reason, twins = plan.state, plan.reason, 0
     if state == "active":
         spent_units = 0 if spent is None else math.ceil(spent * METERING_FACTOR)
         estimated = plan.available - spent_units
         required = sum(need.need for need in needs)
+        free = max(0, MAX_PARALLEL - len(running))
         if estimated <= 0:
             state, reason = "exhausted", (f"{plan.available:,} were left at the reading "
                                           f"and about {spent_units:,} were spent after it")
         elif required and estimated < required:
             state, reason = "too_thin", (f"about {estimated:,} are left, less than the {required:,} "
                                          "this launch usually takes")
-    return Verdict(state, reason, tuple(agents), plan, reading,
-                   spent, needs, now_ms, state == "active")
+        elif not free:
+            state, reason = "busy", (f"{len(running)} streams are already open on the plan "
+                                     f"and it carries {MAX_PARALLEL} at most")
+        else:
+            twins = min(free, len(agents))
+            if twins < len(agents):
+                rest = agents[twins:]
+                reason = (f"{len(running)} of {MAX_PARALLEL} slots are taken, so {', '.join(rest)} "
+                          f"{'runs' if len(rest) == 1 else 'run'} on the paid plan")
+    return Verdict(state, reason, tuple(agents), plan, reading, spent, needs,
+                   running, stalled, now_ms, state == "active", twins)
 
 
 def evaluate(log_dir: Path, db_path: Path, agents: list[str], model: str = DEFAULT_MODEL,
@@ -323,11 +419,14 @@ def evaluate(log_dir: Path, db_path: Path, agents: list[str], model: str = DEFAU
     if reading is None:
         return None
     plan = assess_plan(reading.data, model, now)
-    spent, needs = None, ()
+    spent, needs, running, stalled = None, (), (), 0
     if plan.state == "active":
         spent = spent_since(db_path, reading.at_ms)
         needs = tuple(need_for(db_path, agent) for agent in agents)
-    return decide(reading, plan, agents, needs, spent, now)
+        counted = active_streams(db_path, now)
+        if counted is not None:
+            running, stalled = tuple(counted[0]), counted[1]
+    return decide(reading, plan, agents, needs, spent, running, stalled, now)
 
 
 def format_duration(ms: int) -> str:
@@ -348,6 +447,16 @@ def format_iso(ms: int | None) -> str | None:
     return None if ms is None else time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ms / 1000))
 
 
+def _where(stream: Stream) -> str:
+    """The session an open stream belongs to, as the reader sees it."""
+    if stream.owner == os.environ.get("ZCODE_SESSION_ID"):
+        return "this session"
+    if not stream.owner_title:
+        return f"session {stream.owner}"
+    title = stream.owner_title if len(stream.owner_title) <= 48 else stream.owner_title[:47].rstrip() + "…"
+    return f'session "{title}"'
+
+
 def render(verdict: Verdict) -> str:
     plan, reading = verdict.plan, verdict.reading
     lines = [f"start plan: {verdict.state.upper()}" + (f"  ({plan.name})" if plan.name else "")]
@@ -364,13 +473,21 @@ def render(verdict: Verdict) -> str:
         age = format_duration(max(0, verdict.now_ms - reading.at_ms))
         lines.append(f"  reading:   {format_time(reading.at_ms)}, {age} ago; spent since: {spent}")
         lines.append(f"  available: {plan.available:,} of {plan.granted:,}")
+        if verdict.running:
+            lines.append(f"  running:   {len(verdict.running)} of {MAX_PARALLEL} slots taken")
+            for stream in verdict.running:
+                lines.append(f"    {stream.name:<15}for {format_duration(max(0, verdict.now_ms - stream.opened_ms))}  {_where(stream)}")
     if plan.usable_from_ms is not None:
         lines.append(f"  starts:    {format_time(plan.usable_from_ms)}")
     if plan.expires_ms is not None:
         left = plan.expires_ms - verdict.now_ms
         when = f"in {format_duration(left)}" if left > 0 else f"{format_duration(-left)} ago"
         lines.append(f"  expires:   {format_time(plan.expires_ms)} ({when})")
-    for note in filter(None, (plan.reason, "the app's later balance request failed; this reading may be outdated"
+    if verdict.stalled:
+        streams = "streams are" if verdict.stalled != 1 else "stream is"
+        lines.append(f"  note:      {verdict.stalled} unfinished {streams} on the plan, silent for over "
+                     f"{STALE_AFTER_MS // 60_000} min, and not counted")
+    for note in filter(None, (verdict.reason, "the app's later balance request failed; this reading may be outdated"
                                 if reading.failed_after else "")):
         lines.append(f"  note:      {note}")
     for need in verdict.needs:
@@ -406,6 +523,12 @@ def to_dict(verdict: Verdict) -> dict:
         },
         "spent_since_tokens": verdict.spent_since,
         "needs": [{"agent": need.agent, "runs": need.runs, "need": need.need} for need in verdict.needs],
+        "slots": {"limit": MAX_PARALLEL, "taken": len(verdict.running), "free": max(0, MAX_PARALLEL - len(verdict.running))},
+        "running": [{"kind": stream.kind, "name": stream.name, "session": stream.session,
+                     "owner": stream.owner, "owner_title": stream.owner_title,
+                     "opened": format_iso(stream.opened_ms), "active": format_iso(stream.active_ms)}
+                    for stream in verdict.running],
+        "stalled": verdict.stalled,
     }
 
 

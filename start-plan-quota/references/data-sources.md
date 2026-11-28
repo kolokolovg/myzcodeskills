@@ -56,11 +56,69 @@ Columns used:
 
 The script opens the database read-only. An index on
 `(started_at, provider_id, model_id)` serves the spending query. Requests still
-running have no row yet.
+running have no row yet; an open stream is found in `session` instead, see
+"Open streams" below.
+
+## Open streams
+
+The plan carries three streams at once across every session, so the script
+counts the streams open on it before it names the types to launch.
+
+A stream is open in two cases:
+
+- an agent run: a row of `session` with `task_type = 'subagent_child'`, written
+  when the agent starts; `parent_id` is the session that launched it;
+- any other session mid-step, a main session included.
+
+| Column | Meaning |
+|---|---|
+| `last_outcome` | written when the session's turn ends: `completed`, `error`, `interrupted`; empty until then. An agent continued later keeps the old value while its new turn runs |
+| `time_created` | when the session, and so an agent run, started: epoch milliseconds |
+| `time_updated` | the last write to the session: no `model_usage`, `tool_usage` or `part` row of a finished run is ever newer |
+
+A session is mid-step while its last `message` (the highest `sequence`) is an
+assistant message without `time.completed`; the message's `time.created` says
+when the step opened. An agent run is unfinished from the moment it starts, so
+it counts while `last_outcome` is empty as well. An interrupted run ends with a
+user message, a failed one with an assistant message that carries `error`.
+Over several hundred runs the rule separated the runs at work from the rest
+without a miss.
+
+The plan and the agent type are known from the first moment of a run, before
+any model request completes:
+
+- `session_entry` of type `runtime/model_selection` for the session holds
+  `{"modelSelection": {"providerId": "account:zai-start-plan", ...}}`, the
+  newest entry being the current choice; it was there for every run seen;
+- the first `message` whose data has `agent` names the type, `zcode-fixer-start`.
+
+When either is missing the script falls back to `provider_id` and `agent` of
+the session's `model_usage` rows.
+
+Not every open stream is alive. When the app is closed or restarted while an
+agent runs, nothing writes the outcome: one run was still unfinished hours
+after a restart. `session_runtime_presence` is no help, it is registered for
+some sessions only. So a stream counts while its session wrote something
+within the last 30 minutes (`STALE_AFTER_MS`); the report notes the ones it
+left out.
+
+How long a living run can stay silent, from finished runs:
+
+| What keeps it silent | Longest seen |
+|---|---|
+| one model request | about 13 minutes |
+| one tool call (`Bash` with a 10 minute timeout) | 10 minutes |
+| waiting between two writes | close to an hour, in one case |
+
+An agent waiting that long holds no stream while it waits.
+
+`ZCODE_SESSION_ID` is set in the environment of the session that runs the
+script; streams whose session, or parent session, equals it are reported as
+"this session".
 
 ## What the plan charges
 
-Measured over five grants in November 2026: the plan charged between 1.13 and
+Measured over several grants in November 2026: the plan charged between 1.13 and
 1.40 units per token that ZCode counted. The low end belongs to a grant used
 lightly, the high end to one used heavily; for a drained grant only a lower
 bound on the ratio is known. Treat it as a stable planning figure, not an
@@ -94,17 +152,16 @@ figures from the database on every run.
 | Message | Kind | Behaviour |
 |---|---|---|
 | `exceed quota limit` | `invalid_request` | not retried; the turn fails at once; seen more than once |
-| `user concurrency limit exceeded` | HTTP 429, `rate_limited` | not retried; rare (well under 1% of requests), each with only one or two other streams open |
+| `user concurrency limit exceeded` | HTTP 429, `rate_limited` | not retried; rare (well under 1% of requests). Seen with one or two other streams open, and with exactly three `-start` agents of other sessions streaming: the plan refused the fourth |
 | `Account request credential is unavailable: account:zai-start-plan` | `unknown` | once, transient |
 
 Three parallel streams on the plan completed in every observed case.
 
-Through 2026-11-28 the plan only carried main sessions and `general-purpose`,
-which inherits the session model. The first `-start` twin run —
-`explorer-start` on a short scout task — completed on the plan on 2026-11-28.
-No subagent has ever died from a provider error in this history, and no
-request was made after a grant expired, so both paths are inferred rather
-than observed.
+Besides main sessions and `general-purpose`, the plan has carried `-start`
+twins — scouts and editors — through whole tasks. Apart from the refusals
+above no subagent died from a provider error in this history, and no request
+was made after a grant expired, so the `exceed quota limit` path is inferred
+rather than observed.
 
 ## Re-measuring
 

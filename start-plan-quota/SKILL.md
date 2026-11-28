@@ -1,6 +1,6 @@
 ---
 name: start-plan-quota
-description: "Checks whether the free Z.AI Start Plan (GLM-5.3-Flash via account:zai-start-plan) can carry a subagent launch right now — grant active, not expired, enough tokens left — and names the subagent type to launch: the -start twin that runs on the free plan, or the regular agent that runs on the paid coding plan. Use before launching any subagent that has a -start twin (explorer, fixer, designer, researcher, fuzzer), and whenever the user mentions the start plan, free tokens, quota, plan limits, or saving the main plan — even when they only ask to run the explorer."
+description: "Checks whether the free Z.AI Start Plan (GLM-5.3-Flash via account:zai-start-plan) can carry a subagent launch right now — grant active, not expired, enough tokens left, and a slot free among the three streams the plan carries at once, counting every stream already open on it in any session — and names the subagent type to launch for each agent: the -start twin that runs on the free plan, or the regular agent that runs on the paid coding plan. Use before launching any subagent that has a -start twin (explorer, fixer, designer, researcher, fuzzer), and whenever the user mentions the start plan, free tokens, quota, plan limits, or saving the main plan — even when they only ask to run the explorer."
 ---
 
 # Start Plan Quota
@@ -29,8 +29,8 @@ Paths are relative to this skill's base directory.
 3. If a `-start` twin is not among the available agent types, launch the
    regular agent and tell the user the twin is missing.
 
-The exit code repeats the last line: `0` twin, `1` regular agent, `2` the
-script could not tell — then use the regular agent.
+The exit code repeats the last line: `0` at least one `-start` twin, `1` the
+regular agents, `2` the script could not tell — then use the regular agent.
 
 An explicit instruction from the user about which plan to use overrides the
 verdict.
@@ -43,33 +43,46 @@ start plan: ACTIVE  (ZCODE WEEKEND BUILD)
   reading:   2026-11-28 12:01, 3 min 11 s ago; spent since: none
   available: 300,000,000 of 300,000,000
   expires:   2026-11-30 04:00 (in 39 h 55 min)
-  explorer:   540,000 needed (p90 of 60 runs)
-  fixer:      7,000,000 needed (p90 of 200 runs)
-  fuzzer:     10,000,000 needed (p90 of 15 runs)
-verdict: launch explorer-start, fixer-start, fuzzer-start
+  running:   2 of 3 slots taken
+    fixer-start    for 12 min 4 s  session "Refactor the import pipeline"
+    main session   for 3 min 8 s  session "Check the staging build"
+  explorer:   540,000 needed (p90 of 40 runs)
+  fixer:      7,000,000 needed (p90 of 250 runs)
+  fuzzer:     10,000,000 needed (p90 of 20 runs)
+verdict: launch explorer-start, fixer, fuzzer
 ```
 
 - The balance comes from the record the desktop app writes when it refreshes
   usage. The record is only as fresh as the last refresh, so the script also
   subtracts what ZCode counted on the plan after it.
+- `running` lists the streams open on the plan in every session: `-start`
+  agents at work and sessions mid-step on the model, the calling session
+  included when it runs on the plan. The plan carries three at once; when
+  fewer slots are free than there are names, the first names get the twin and
+  the rest run on the paid plan.
 - The plan charges about 1.3 units per counted token; an agent's need is the
   90th percentile of its past runs times that. An agent without history is
   admitted with a need of 0.
 
-States other than `ACTIVE` mean the regular agent: `NO_PLAN`, `PENDING` (the
+States other than `ACTIVE` mean the regular agents: `NO_PLAN`, `PENDING` (the
 grant is not in effect yet), `EXPIRED`, `EXHAUSTED`, `TOO_THIN` (enough for a
-lighter agent, not for this one), `MODEL_NOT_COVERED`.
+lighter agent, not for this one), `MODEL_NOT_COVERED`, `BUSY` (three streams
+are already open on the plan).
 
 `references/data-sources.md` has the record formats, the measurements and the
 SQL to re-measure them.
 
 ## Limits
 
-- Run at most three `-start` agents in parallel. The plan rejects extra
-  concurrent streams with `user concurrency limit exceeded`; three worked in
-  every observed case.
-- Requests still running are not in the database yet, so judge a batch by one
-  call with all its names rather than by several calls.
+- The plan carries three streams at once, `-start` agents and main sessions
+  alike, and refuses a fourth with `user concurrency limit exceeded`; three
+  worked in every observed case. The script counts the streams already open
+  in every session, so what its last line names fits the free slots.
+- The batch itself is not in the database at the time of the call, so judge it
+  by one call with all its names rather than by several calls.
+- An unfinished stream that has written nothing for 30 minutes is not counted:
+  the app was closed or restarted while it ran. A living agent can stay silent
+  for one long model request, about 13 minutes at most seen.
 
 ## When a `-start` agent fails
 
