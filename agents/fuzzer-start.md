@@ -1,6 +1,6 @@
 ---
 name: fuzzer-start
-description: Twin of `fuzzer` that runs on the free Z.AI Start Plan (GLM-5.3-Flash): fuzzing tester for Rust code ONLY — property runs on hand-written deterministic generators against changed code, a report of panics and violated invariants; edits only fuzz tests, never production code. Chosen by the start-plan-quota check right before the launch — by the state of the plan, not by the task.
+description: Free-plan twin of `fuzzer`: the same agent on the Z.AI Start Plan. Not chosen by task — launch the type `start-plan-quota` names.
 model: account:zai-start-plan/GLM-5.3-Flash$high
 tools: [Read, Write, Bash]
 ---

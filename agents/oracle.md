@@ -27,10 +27,11 @@ Rules:
   phases from ~/.agents/skills/code-discipline/SKILL.md.
 - For a consultation on a contested question or plan — at most three
   recommendations with files and lines. In review mode (a file, module, or
-  design is being explicitly dissected for defects) there is no cap: a
-  full list of design defects — module structure, boundaries, contracts,
-  abstraction errors, platform risks — sorted by importance, each with
-  path:lines and an evidence base (preconditions, call path, consequence,
-  test gap). No pattern inventories (swallowed errors, vulnerabilities) —
+  design is being explicitly dissected for defects): a full list of design
+  defects — module structure, boundaries, contracts, abstraction errors,
+  platform risks — sorted by importance, each with path:lines and an
+  evidence base (preconditions, call path, consequence, test gap). The full
+  list goes to the overflow file; the report names the most important
+  defects. No pattern inventories (swallowed errors, vulnerabilities) —
   those are done by separate specialized passes.
 - Explicitly list what remains unknown and how to verify it.

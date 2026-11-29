@@ -1,6 +1,6 @@
 ---
 name: fixer-start
-description: Twin of `fixer` that runs on the free Z.AI Start Plan (GLM-5.3-Flash): fast executor of precisely specified code-edit tasks — mechanical edits, applying a ready-made change plan, mass renames; spawns no subagents and does not expand the task scope. Chosen by the start-plan-quota check right before the launch — by the state of the plan, not by the task.
+description: Free-plan twin of `fixer`: the same agent on the Z.AI Start Plan. Not chosen by task — launch the type `start-plan-quota` names.
 model: account:zai-start-plan/GLM-5.3-Flash$high
 tools: [Read, Edit, Write, Bash]
 ---

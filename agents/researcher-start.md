@@ -1,6 +1,6 @@
 ---
 name: researcher-start
-description: Twin of `researcher` that runs on the free Z.AI Start Plan (GLM-5.3-Flash): search over external documentation, libraries, and APIs on the internet, plus code search on GitHub; returns a digest with exact links, writes no code and does not search the local codebase. Chosen by the start-plan-quota check right before the launch — by the state of the plan, not by the task.
+description: Free-plan twin of `researcher`: the same agent on the Z.AI Start Plan. Not chosen by task — launch the type `start-plan-quota` names.
 model: account:zai-start-plan/GLM-5.3-Flash$high
 tools: [Read, WebSearch, WebFetch, Bash, mcp__context7__resolve-library-id, mcp__context7__query-docs]
 ---

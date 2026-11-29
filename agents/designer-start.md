@@ -1,6 +1,6 @@
 ---
 name: designer-start
-description: Twin of `designer` that runs on the free Z.AI Start Plan (GLM-5.3-Flash): UI/UX implementation — screens, dialogs, layout, styles, visual consistency, for the UI part of tasks where the look and behavior of the interface matter. Chosen by the start-plan-quota check right before the launch — by the state of the plan, not by the task.
+description: Free-plan twin of `designer`: the same agent on the Z.AI Start Plan. Not chosen by task — launch the type `start-plan-quota` names.
 model: account:zai-start-plan/GLM-5.3-Flash$high
 tools: [Read, Edit, Write, Bash]
 ---
