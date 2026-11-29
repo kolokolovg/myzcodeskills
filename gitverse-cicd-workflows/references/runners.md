@@ -196,15 +196,15 @@ Dockerfile changes; `force_rebuild: true` is the self-hosted escape hatch.
 
 ## Monitoring and status
 
-Settings → Runners lists runners with status: **Свободен** (idle),
-**Идет сборка** (building), **Недоступен** (registered but offline). Click a
-runner for history (start time, duration, link to the workflow run).
+Settings → Runners lists runners with status: **Idle**, **Building**,
+**Unavailable** (registered but offline). Click a runner for history
+(start time, duration, link to the workflow run).
 
 ## Diagnosis playbook (from FAQ)
 
 | Symptom | Check |
 |---|---|
-| Job "В ожидании" then "Отменено" | No runner matches `runs-on` labels; runner offline; cloud minutes exhausted; runner `capacity` full |
+| Job "Pending" then "Cancelled" | No runner matches `runs-on` labels; runner offline; cloud minutes exhausted; runner `capacity` full |
 | Workflow never starts | CI/CD toggle off; repo is a mirror (mirrors have no CI/CD); `workflow_dispatch` file not on default branch |
 | 401 pulling Docker image on runner | Both `DOCKER_USERNAME` and `DOCKER_PASSWORD` set correctly at the right scope |
 | Job killed at 30 min | Cloud hard cap — split the job or move to self-hosted |

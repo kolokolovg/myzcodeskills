@@ -1,63 +1,63 @@
-# Реверс Python-байткода (.pyc, marshal)
+# Reversing Python bytecode (.pyc, marshal)
 
-Python-«бинарники» (`.pyc`, marshalled code, обфусцированные скрипты) требуют
-приёмов, отличных от нативных бинарников. Здесь — типовые паттерны из CTF и
-реальной обфускации.
+Python "binaries" (`.pyc`, marshalled code, obfuscated scripts) require
+techniques different from native binaries. This file covers the typical
+patterns from CTFs and real-world obfuscation.
 
-## Критично: версия Python имеет значение
+## Critical: the Python version matters
 
-### Синтаксические маркеры
+### Syntax markers
 
-- f-строки с вложенными кавычками (`f"...{f"inner"}..."`) — Python **3.12+**
+- f-strings with nested quotes (`f"...{f"inner"}..."`) — Python **3.12+**
 - Walrus (`:=`) — 3.8+
 - `match` — 3.10+
 
-### Формат marshal
+### Marshal format
 
-Marshal-байткод **зависит от версии**. Нужна та же версия Python, что создала
-байткод:
+Marshal bytecode is **version-dependent**. You need the same Python version
+that created the bytecode:
 
 ```bash
-# Версия из заголовка .pyc (байты 0-4)
+# Version from the .pyc header (bytes 0-4)
 python3 -c "import struct; print(struct.unpack('<H', open('file.pyc', 'rb').read()[0:2])[0])"
 
-# Частичные соответствия:
+# Partial mapping:
 # 3430 = Python 3.8
 # 3450 = Python 3.10
 # 3531 = Python 3.12
 ```
 
-**`marshal.loads()` падает → скорее всего, не та версия Python.**
+**`marshal.loads()` crashes → most likely the wrong Python version.**
 
-## Типовые слои обфускации
+## Typical obfuscation layers
 
-### Паттерн: compress → marshal → encode
+### Pattern: compress → marshal → encode
 
 ```
-Layer 1: видимый скрипт
+Layer 1: visible script
   └── zlib.decompress → marshalled code object
       └── base85/base64.decode → zlib.decompress → marshal.loads
-          └── ещё один code object с реальной логикой
+          └── another code object with the real logic
 ```
 
-### Шаблон извлечения
+### Extraction template
 
 ```python
 import marshal
 import zlib
 import base64
 
-# Слой 1: zlib + marshal
-compressed_data = bytes.fromhex('...')  # или из файла
+# Layer 1: zlib + marshal
+compressed_data = bytes.fromhex('...')  # or from a file
 decompressed = zlib.decompress(compressed_data)
 code1 = marshal.loads(decompressed)
 
-# Инспекция code object
+# Inspect the code object
 print("Constants:", code1.co_consts)
 print("Names:", code1.co_names)
 print("Bytecode:", code1.co_code.hex())
 
-# Слой 2: часто спрятан в константах
+# Layer 2: often hidden in the constants
 for const in code1.co_consts:
     if isinstance(const, bytes):
         try:
@@ -69,24 +69,24 @@ for const in code1.co_consts:
             pass
 ```
 
-## Стратегия декомпиляции
+## Decompilation strategy
 
-### Иерархия инструментов
+### Tool hierarchy
 
 1. **uncompyle6** — Python 2.7–3.8
 2. **decompyle3** — Python 3.7–3.9
-3. **pycdc** — шире поддержка, местами неполный
-4. **pycdas** — дизассемблер (fallback, когда декомпиляторы падают)
+3. **pycdc** — broader support, incomplete in places
+4. **pycdas** — disassembler (the fallback when decompilers fail)
 
-### Когда декомпиляторы падают
+### When decompilers fail
 
-Частые провалы: Python 3.12+ async, сложные generator expressions, тяжёлая
-обфускация. **Всегда сверяйся с дизассембликом:**
+Common failures: Python 3.12+ async, complex generator expressions, heavy
+obfuscation. **Always cross-check with the disassembly:**
 
 ```bash
 pycdas extracted_code.pyc
 
-# или через dis
+# or via dis
 python3 -c "
 import marshal, dis
 with open('code.marshal', 'rb') as f:
@@ -95,37 +95,37 @@ dis.dis(code)
 "
 ```
 
-### Пример спрятанной константы
+### Example of a hidden constant
 
-Декомпилятор выдаёт:
+The decompiler outputs:
 ```python
 result = bytes([c ^ i for i, c in enumerate(data)])
 ```
 
-Реальный байткод (pycdas):
+The real bytecode (pycdas):
 ```
 LOAD_FAST     2: c
 LOAD_FAST     1: i
-LOAD_CONST    0: 42    # <-- СКРЫТЫЙ OFFSET!
+LOAD_CONST    0: 42    # <-- HIDDEN OFFSET!
 BINARY_OP     0 (+)
 BINARY_OP     12 (^)
 ```
 
-Настоящая логика:
+The real logic:
 ```python
 result = bytes([c ^ (i + 42) for i, c in enumerate(data)])
 ```
 
-**Магические числа вроде 42 — часто ключ ко всей задаче.**
+**Magic numbers like 42 are often the key to the whole task.**
 
-## Типовые паттерны шифрования
+## Typical encryption patterns
 
-### XOR с индексом
+### XOR with the index
 
 ```python
-decrypted = bytes([c ^ i for i, c in enumerate(encrypted)])            # простой
-decrypted = bytes([c ^ (i + offset) for i, c in enumerate(encrypted)])  # со смещением
-decrypted = bytes([c ^ key[i % len(key)] for i, c in enumerate(encrypted)])  # ротация ключа
+decrypted = bytes([c ^ i for i, c in enumerate(encrypted)])            # simple
+decrypted = bytes([c ^ (i + offset) for i, c in enumerate(encrypted)])  # with an offset
+decrypted = bytes([c ^ key[i % len(key)] for i, c in enumerate(encrypted)])  # key rotation
 ```
 
 ### ARC4 (RC4)
@@ -136,70 +136,70 @@ cipher = ARC4(key_bytes)
 plaintext = cipher.decrypt(ciphertext)
 ```
 
-### Характерные зависимости
+### Characteristic dependencies
 
-Обфусцированный Python часто импортирует необычные пакеты: `emoji` (трюки
-кодирования), `cowsay`/`pyjokes`/`art` (red herrings), `arc4` (шифрование).
+Obfuscated Python often imports unusual packages: `emoji` (encoding tricks),
+`cowsay`/`pyjokes`/`art` (red herrings), `arc4` (encryption).
 
 ```bash
 pip install emoji cowsay pyjokes arc4 art
 ```
 
-## Анализ темы
+## Theme analysis
 
-Названия задач/малвари часто намекают на решение:
+Task/malware names often hint at the solution:
 
-| Тема | Вероятный смысл |
+| Theme | Likely meaning |
 |------|-----------------|
-| "Chimera" | несколько склеенных частей |
-| "Alchemy/Khem" | трансформация |
-| "Transmutation" | кодирование/декодирование |
-| "Catalyst" | ключ или триггер |
-| "Golden" | ответ/флаг |
+| "Chimera" | several parts glued together |
+| "Alchemy/Khem" | transformation |
+| "Transmutation" | encoding/decoding |
+| "Catalyst" | key or trigger |
+| "Golden" | answer/flag |
 
-## Воркфлоу
+## Workflow
 
-1. Определи версию Python (синтаксис или заголовок marshal)
-2. Подними соответствующее окружение Python
-3. Установи зависимости, которые скрипт импортирует
-4. Снимай слои: decompress → unmarshal → decode → повторять
-5. Пробуй декомпиляцию (pycdc/uncompyle6)
-6. Декомпиляция неполная → дизассемблик pycdas
-7. Ищи магические константы в байткоде
-8. Сверь темы-подсказки о ключах/паролях
-9. Проверь типовые паттерны: XOR, ARC4, base64-варианты
+1. Determine the Python version (syntax or marshal header)
+2. Set up the matching Python environment
+3. Install the dependencies the script imports
+4. Peel the layers: decompress → unmarshal → decode → repeat
+5. Try decompilation (pycdc/uncompyle6)
+6. Decompilation incomplete → pycdas disassembly
+7. Look for magic constants in the bytecode
+8. Cross-check the theme hints about keys/passwords
+9. Check the typical patterns: XOR, ARC4, base64 variants
 
-## Инструменты
+## Tools
 
 - **pycdc/pycdas**: https://github.com/zrax/pycdc
 - **uncompyle6**: `pip install uncompyle6`
 - **decompyle3**: `pip install decompyle3`
-- **dis**: встроенный дизассемблер Python
+- **dis**: built-in Python disassembler
 
-## Реальный пример: Flare-On 12, задача 2
+## Real example: Flare-On 12, task 2
 
-Многослойная обфускация со спрятанным XOR-offset:
+Multi-layer obfuscation with a hidden XOR offset:
 
 ```python
-# Слой 1: project_chimera.py
+# Layer 1: project_chimera.py
 sequencer_code = zlib.decompress(encrypted_sequencer_data)
 code1 = marshal.loads(sequencer_code)
 
-# Слой 2: catalyst (из констант code1)
+# Layer 2: catalyst (from the code1 constants)
 compressed = base64.b85decode(encoded_catalyst_strand)
 marshalled = zlib.decompress(compressed)
 catalyst_code = marshal.loads(marshalled)
 
-# Ключевое: pycdc показал c ^ i, но pycdas вскрыл c ^ (i + 42)
+# Key point: pycdc showed c ^ i, but pycdas exposed c ^ (i + 42)
 SIGNATURE = bytes.fromhex('6d1b40491d416f6540075a465b424c0d4e0a0c53')
 username = bytes([sig[i] ^ (i + 42) for i in range(len(sig))])
 # G0ld3n_Tr4nsmut4t10n
 
-# Финальная расшифровка
+# Final decryption
 from arc4 import ARC4
 ENCRYPTED = bytes.fromhex('7232622d0d9ef21f70183582cffc9014f14fad235df3e2c04cd0c1650ceaecae1162a78caa21a19dc290')
 flag = ARC4(username).decrypt(ENCRYPTED)
 ```
 
-**Урок:** если декомпиляция выглядит полной, но расшифровка падает — всегда
-сверяйся с сырым дизассембликом байткода.
+**Lesson:** if the decompilation looks complete but decryption fails —
+always cross-check with the raw bytecode disassembly.

@@ -1,12 +1,12 @@
-# Архитектурные особенности
+# Architecture specifics
 
-У каждой архитектуры есть особенности, влияющие на анализ. Здесь —
-конфигурация инструментов по архитектурам, варианты libc, sysroot'ы и
-эмуляционная совместимость.
+Every architecture has peculiarities that affect analysis. This file covers
+per-architecture tool configuration, libc variants, sysroots and emulation
+compatibility.
 
 ## ARM 32-bit (ARMv7)
 
-### Идентификация
+### Identification
 
 ```bash
 file binary
@@ -18,15 +18,15 @@ rabin2 -I binary | grep -E "arch|bits|endian"
 # endian   little
 ```
 
-### Ключевые особенности
+### Key specifics
 
-- **Thumb mode**: переключение между ARM (32-бит инструкции) и Thumb (16-бит)
-- **Несколько ABI**: hard-float (armhf) vs soft-float (armel)
-- **Calling convention**: r0–r3 аргументы, r0 возврат
+- **Thumb mode**: switching between ARM (32-bit instructions) and Thumb (16-bit)
+- **Several ABIs**: hard-float (armhf) vs soft-float (armel)
+- **Calling convention**: r0–r3 arguments, r0 return value
 
-### Конфигурация инструментов
+### Tool configuration
 
-**radare2:** `e asm.arch=arm; e asm.bits=32` (детект Thumb автоматический)
+**radare2:** `e asm.arch=arm; e asm.bits=32` (Thumb detection is automatic)
 
 **QEMU:**
 ```bash
@@ -34,117 +34,117 @@ qemu-arm -L /usr/arm-linux-gnueabihf ./binary  # hard-float
 qemu-arm -L /usr/arm-linux-gnueabi ./binary    # soft-float
 ```
 
-**GDB:** `set architecture arm`; для Thumb-only: `set arm fallback-mode thumb`
+**GDB:** `set architecture arm`; for Thumb-only: `set arm fallback-mode thumb`
 
-**Ghidra:** `-processor ARM:LE:32:v7` или `ARM:LE:32:Cortex`
+**Ghidra:** `-processor ARM:LE:32:v7` or `ARM:LE:32:Cortex`
 
 ### Float ABI
 
 ```bash
 readelf -A binary | grep "Tag_ABI_VFP_args"
-# "VFP registers" = hard-float; отсутствует/"compatible" = soft-float
+# "VFP registers" = hard-float; absent/"compatible" = soft-float
 ```
 
-### Типичные проблемы
+### Typical problems
 
-| Проблема | Причина | Решение |
+| Problem | Cause | Solution |
 |----------|---------|---------|
-| Смешанный ARM/Thumb | переключения режимов | r2 обрабатывает сам |
-| Не тот float ABI | чужой sysroot | `readelf -A` на VFP-теги |
-| Segfault в QEMU | не тот sysroot | сверь путь интерпретатора |
+| Mixed ARM/Thumb | mode switches | r2 handles it automatically |
+| Wrong float ABI | foreign sysroot | `readelf -A` for the VFP tags |
+| Segfault in QEMU | wrong sysroot | verify the interpreter path |
 
 ## ARM 64-bit (AArch64)
 
-### Идентификация
+### Identification
 
 ```bash
 file binary
 # ELF 64-bit LSB pie executable, ARM aarch64
 ```
 
-### Ключевые особенности
+### Key specifics
 
-- Нет Thumb: фиксированные 32-бит инструкции
-- Регистры x0–x30; аргументы x0–x7, возврат x0
-- Выравнивание стека 16 байт
+- No Thumb: fixed 32-bit instructions
+- Registers x0–x30; arguments x0–x7, return value x0
+- 16-byte stack alignment
 
-### Конфигурация инструментов
+### Tool configuration
 
 **radare2:** `e asm.arch=arm; e asm.bits=64`
 **QEMU:** `qemu-aarch64 -L /usr/aarch64-linux-gnu ./binary`
 **GDB:** `set architecture aarch64`
 **Ghidra:** `-processor AARCH64:LE:64:v8A`
 
-### Типичные проблемы
+### Typical problems
 
-| Проблема | Причина | Решение |
+| Problem | Cause | Solution |
 |----------|---------|---------|
-| r2 показывает 32-bit | авто-детект не сработал | `e asm.bits=64` |
-| QEMU «illegal instruction» | старое ядро/QEMU | обновить QEMU |
+| r2 shows 32-bit | auto-detection failed | `e asm.bits=64` |
+| QEMU "illegal instruction" | old kernel/QEMU | update QEMU |
 
 ## x86-64
 
-### Идентификация
+### Identification
 
 ```bash
 file binary
 # ELF 64-bit LSB pie executable, x86-64
 ```
 
-### Ключевые особенности
+### Key specifics
 
-- Переменная длина инструкций
-- System V AMD64 ABI (Linux), Microsoft x64 (Windows) — различай
-- RIP-relative адресация в PIE
+- Variable-length instructions
+- System V AMD64 ABI (Linux), Microsoft x64 (Windows) — tell them apart
+- RIP-relative addressing in PIE
 
-### Конфигурация инструментов
+### Tool configuration
 
 **radare2:** `e asm.arch=x86; e asm.bits=64`
-**QEMU:** `qemu-x86_64 -L /usr/x86_64-linux-gnu ./binary` (на x86_64-хосте обычно не нужен)
+**QEMU:** `qemu-x86_64 -L /usr/x86_64-linux-gnu ./binary` (usually not needed on an x86_64 host)
 **GDB:** `set architecture i386:x86-64`
 **Ghidra:** `-processor x86:LE:64:default`
 
-### Типичные проблемы
+### Typical problems
 
-| Проблема | Причина | Решение |
+| Problem | Cause | Solution |
 |----------|---------|---------|
-| Резолв PLT/GOT | PIE + ASLR | `aaa` в r2 для полного резолва |
-| Неверный calling convention | другой компилятор/ОС | проверить Linux vs Windows ABI |
+| PLT/GOT resolution | PIE + ASLR | `aaa` in r2 for full resolution |
+| Wrong calling convention | different compiler/OS | check the Linux vs Windows ABI |
 
 ## MIPS (32-bit)
 
-### Идентификация
+### Identification
 
 ```bash
 file binary
 # ELF 32-bit LSB executable, MIPS, MIPS32 rel2
 ```
 
-### Ключевые особенности
+### Key specifics
 
-- **Delay slots**: инструкция после ветвления исполняется до перехода
-- Два ABI: o32 (частый) и n32
-- Аргументы $a0–$a3, возврат $v0–$v1
+- **Delay slots**: the instruction after a branch executes before the jump
+- Two ABIs: o32 (common) and n32
+- Arguments $a0–$a3, return values $v0–$v1
 
-### Конфигурация инструментов
+### Tool configuration
 
 **radare2:** `e asm.arch=mips; e asm.bits=32`
 **QEMU:** `qemu-mipsel -L /usr/mipsel-linux-gnu ./binary` (LE) / `qemu-mips` (BE)
 **GDB:** `set architecture mips`
 **Ghidra:** `-processor MIPS:LE:32:default` / `MIPS:BE:32:default`
 
-### Типичные проблемы
+### Typical problems
 
-| Проблема | Причина | Решение |
+| Problem | Cause | Solution |
 |----------|---------|---------|
-| Пропущены branch targets | delay slots | r2 учитывает, но проверяй вручную |
-| Не тот endianness | LE/BE путаница | внимательно смотри `file` |
+| Missed branch targets | delay slots | r2 accounts for them, but verify manually |
+| Wrong endianness | LE/BE confusion | read the `file` output carefully |
 
-## Варианты libc
+## Libc variants
 
 ### glibc
 
-Десктоп/сервер Linux — самый частый.
+Desktop/server Linux — the most common one.
 
 ```bash
 readelf -p .interp binary
@@ -153,11 +153,11 @@ readelf -p .interp binary
 # /lib64/ld-linux-x86-64.so.2   (x86_64)
 ```
 
-Sysroot'ы: `/usr/arm-linux-gnueabihf`, `/usr/arm-linux-gnueabi`, `/usr/aarch64-linux-gnu`.
+Sysroots: `/usr/arm-linux-gnueabihf`, `/usr/arm-linux-gnueabi`, `/usr/aarch64-linux-gnu`.
 
 ### musl
 
-Alpine и embedded.
+Alpine and embedded.
 
 ```bash
 readelf -p .interp binary
@@ -166,7 +166,8 @@ readelf -p .interp binary
 # /lib/ld-musl-x86_64.so.1     (x86_64)
 ```
 
-Sysroot — извлечь из Alpine/buildroot (стандартных Debian-пакетов нет):
+Sysroot — extract from Alpine/buildroot (there are no standard Debian
+packages):
 
 ```bash
 docker run --rm -v /tmp:/out alpine:latest sh -c "cp -a /lib /out/musl-arm"
@@ -174,10 +175,10 @@ docker run --rm -v /tmp:/out alpine:latest sh -c "cp -a /lib /out/musl-arm"
 
 ### uClibc-ng
 
-Микро-встроенные системы. `readelf -p .interp` → `/lib/ld-uClibc.so.0`.
-Sysroot — с устройства или через buildroot.
+Deeply embedded systems. `readelf -p .interp` → `/lib/ld-uClibc.so.0`.
+Sysroot — from the device or via buildroot.
 
-## Индикаторы кросс-компиляции
+## Cross-compilation indicators
 
 ```bash
 strings binary | grep -i "GCC:"
@@ -185,26 +186,26 @@ strings binary | grep -i "GCC:"
 # GCC: (Buildroot 2023.02) 12.2.0
 ```
 
-| Паттерн в строках | Вероятный источник |
+| Pattern in strings | Likely origin |
 |--------------------|--------------------|
 | `Buildroot` | embedded buildroot |
-| `OpenWrt` | прошивка роутера |
+| `OpenWrt` | router firmware |
 | `Yocto` | Yocto Project |
 | `Android` | Android NDK |
 
-## Матрица эмуляционной совместимости
+## Emulation compatibility matrix
 
-| Архитектура | QEMU User | QEMU System | Примечания |
+| Architecture | QEMU User | QEMU System | Notes |
 |--------------|-----------|-------------|------------|
-| ARM 32 | ✅ хорошо | ✅ хорошо | самая совместимая |
-| ARM 64 | ✅ хорошо | ✅ хорошо | нужен свежий QEMU |
-| x86_64 | ✅ нативно | — | обычно нативно |
-| MIPS 32 | ⚠️ местами | ✅ хорошо | FPU-эмуляция медленная |
-| MIPS 64 | ⚠️ ограничено | ⚠️ ограничено | мало протестировано |
+| ARM 32 | ✅ good | ✅ good | the most compatible |
+| ARM 64 | ✅ good | ✅ good | needs a recent QEMU |
+| x86_64 | ✅ native | — | usually native |
+| MIPS 32 | ⚠️ partial | ✅ good | slow FPU emulation |
+| MIPS 64 | ⚠️ limited | ⚠️ limited | little tested |
 
-### Fallback, когда QEMU user-mode не работает
+### Fallback when QEMU user-mode does not work
 
-1. **Qiling Framework** — Python-эмуляция с лучшей поддержкой syscall
-2. **Unicorn** — эмуляция только CPU для сниппетов
-3. **QEMU full system** — загрузка образа всей ОС
-4. **On-device** — запуск на реальном железе
+1. **Qiling Framework** — Python emulation with better syscall support
+2. **Unicorn** — CPU-only emulation for snippets
+3. **QEMU full system** — booting a whole OS image
+4. **On-device** — running on real hardware

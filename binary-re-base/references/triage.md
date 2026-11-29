@@ -1,31 +1,32 @@
-# Фаза 1: Триаж
+# Phase 1: Triage
 
-Быстрый фингерпринтинг бинарника: секунды, а не минуты. Цель — установить
-базовые факты до дорогого анализа. Фаза отвечает на вопрос «ЧТО это», а не «КАК это работает».
+Quick fingerprinting of the binary: seconds, not minutes. The goal is to
+establish the basic facts before any expensive analysis. This phase answers
+the question "WHAT is it", not "HOW does it work".
 
-Принцип: **собирай факты быстро, анализ — потом.**
+Principle: **collect facts fast, analyze later.**
 
-## Последовательность триажа
+## Triage sequence
 
-### Шаг 1: идентификация файла
+### Step 1: file identification
 
 ```bash
 file binary
 
-# Ожидаемые паттерны:
+# Expected patterns:
 # ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-armhf.so.3
 # ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1
 ```
 
-Извлеки: архитектуру, разрядность (32/64), endianness (LSB/MSB), тип линковки
-(static/dynamic), путь интерпретатора (индикатор libc).
+Extract: architecture, bitness (32/64), endianness (LSB/MSB), link type
+(static/dynamic), interpreter path (a libc indicator).
 
-### Шаг 2: структурированные метаданные (rabin2)
+### Step 2: structured metadata (rabin2)
 
 ```bash
 rabin2 -q -j -I binary | jq .
 
-# Ключевые поля:
+# Key fields:
 # .arch     - "arm", "x86", "mips"
 # .bits     - 32 or 64
 # .endian   - "little" or "big"
@@ -35,20 +36,20 @@ rabin2 -q -j -I binary | jq .
 # .static   - true/false
 ```
 
-### Шаг 3: определение ABI
+### Step 3: ABI identification
 
 ```bash
 readelf -p .interp binary 2>/dev/null
 rabin2 -I binary | grep interp
 
-# ARM-специфика: float ABI
+# ARM specifics: float ABI
 readelf -A binary | grep "Tag_ABI_VFP_args"
-# hard-float: "VFP registers"; soft-float: отсутствует или "compatible"
+# hard-float: "VFP registers"; soft-float: absent or "compatible"
 ```
 
-**Интерпретатор → libc:**
+**Interpreter → libc:**
 
-| Интерпретатор | Libc | Примечание |
+| Interpreter | Libc | Note |
 |---------------|------|------------|
 | `/lib/ld-linux-armhf.so.3` | glibc | ARM hard-float |
 | `/lib/ld-linux.so.3` | glibc | ARM soft-float |
@@ -57,30 +58,30 @@ readelf -A binary | grep "Tag_ABI_VFP_args"
 | `/lib/ld-uClibc.so.0` | uClibc | Embedded |
 | `/lib64/ld-linux-x86-64.so.2` | glibc | x86_64 |
 
-### Шаг 4: зависимости
+### Step 4: dependencies
 
 ```bash
 rabin2 -q -j -l binary | jq '.libs[]'
 
-# Частые паттерны:
-# libcurl.so.* → HTTP-клиент
-# libssl.so.*  → TLS/криптография
-# libpthread.so.* → многопоточность
-# libz.so.*    → сжатие
-# libsqlite3.so.* → локальная БД
+# Common patterns:
+# libcurl.so.* → HTTP client
+# libssl.so.*  → TLS/cryptography
+# libpthread.so.* → multi-threading
+# libz.so.*    → compression
+# libsqlite3.so → local database
 ```
 
-### Шаг 5: точки входа и экспорты
+### Step 5: entry points and exports
 
 ```bash
-rabin2 -q -j -e binary | jq .                      # точки входа
-rabin2 -q -j -E binary | jq '.exports[] | {name, vaddr}'   # экспорты (для .so)
+rabin2 -q -j -e binary | jq .                      # entry points
+rabin2 -q -j -E binary | jq '.exports[] | {name, vaddr}'   # exports (for .so)
 ```
 
-### Шаг 6: быстрый скан строк
+### Step 6: quick string scan
 
 ```bash
-rabin2 -q -j -zz binary | jq '.strings | length'   # сначала количество
+rabin2 -q -j -zz binary | jq '.strings | length'   # count first
 
 rabin2 -q -j -zz binary | jq '
   .strings[] |
@@ -89,7 +90,7 @@ rabin2 -q -j -zz binary | jq '
 '
 ```
 
-### Шаг 7: анализ импортов
+### Step 7: import analysis
 
 ```bash
 rabin2 -q -j -i binary | jq '.imports[] | {name, lib}'
@@ -100,32 +101,34 @@ rabin2 -q -j -i binary | jq '
 '
 ```
 
-## Если артефакт — не ELF, а прошивка/контейнер
+## When the artifact is not an ELF but a firmware image/container
 
-Когда `file` показал `data`, `Squashfs`, `cpio`, `UBI` или прошивку целиком —
-сначала извлеки содержимое, затем триажь каждый внутренний ELF отдельно.
+When `file` reports `data`, `Squashfs`, `cpio`, `UBI` or a whole firmware
+image — extract the contents first, then triage each inner ELF separately.
 
 ```bash
-# Предпочтительно: unblob (детерминированный, хедлесс)
+# Preferred: unblob (deterministic, headless)
 unblob -e extracted/ firmware.bin
 
-# Классика (v2, есть в репозиториях)
+# Classic (v2, available in repositories)
 binwalk -e firmware.bin
 
-# Энтропия: найти упакованные/зашифрованные регионы
+# Entropy: locate packed/encrypted regions
 binwalk -E firmware.bin
 ```
 
-- Извлечённое дерево: `find extracted/ -type f -exec file {} \; | grep -E 'ELF|compressed|certificate'`
-- Каждый ELF → своя запись триажа (шаги 1–7); группу из одного образа
-  связывай в журнале сессии общим префиксом.
-- Модифицированный squashfs (типично для роутеров) не распакуется штатным
-  unsquashfs — нужен `sasquatch` (установка — `tool-setup.md` → «Хедлесс-расширения»).
-- Full-system эмуляция извлечённого образа — `dynamic-analysis.md`, Вариант F.
+- Extracted tree: `find extracted/ -type f -exec file {} \; | grep -E 'ELF|compressed|certificate'`
+- Each ELF gets its own triage record (steps 1–7); link a group from the
+  same image in the session journal with a common prefix.
+- A modified squashfs (typical for routers) will not unpack with the stock
+  unsquashfs — you need `sasquatch` (installation: `tool-setup.md` → "Headless
+  extensions").
+- Full-system emulation of the extracted image — `dynamic-analysis.md`,
+  Option F.
 
-## Маппинг импортов на capabilities
+## Mapping imports to capabilities
 
-| Паттерн импортов | Capability |
+| Import pattern | Capability |
 |------------------|-----------|
 | `socket`, `connect`, `send` | Network client |
 | `bind`, `listen`, `accept` | Network server |
@@ -136,7 +139,7 @@ binwalk -E firmware.bin
 | `dlopen`, `dlsym` | Dynamic loading |
 | `mmap`, `mprotect` | Memory manipulation |
 
-## Формат выхода триажа
+## Triage output format
 
 ```json
 {
@@ -166,9 +169,10 @@ binwalk -E firmware.bin
 }
 ```
 
-## Запись в журнал сессии
+## Session journal entry
 
-После триажа допиши в файл сессии (`~/.binary-re/sessions/<hash>.md`):
+After triage, append to the session file
+(`~/.binary-re/sessions/<hash>.md`):
 
 ```
 [BINARY-RE:triage] {filename} (sha256: {hash})
@@ -193,7 +197,7 @@ Next phase: {static-analysis|dynamic-analysis}
 Sysroot needed: {path or "extract from device"}
 ```
 
-### Пример записи
+### Example entry
 
 ```
 [BINARY-RE:triage] thermostat_daemon (sha256: a1b2c3d4...)
@@ -220,16 +224,16 @@ Next phase: static-analysis
 Sysroot needed: musl ARM (extract from device or Alpine)
 ```
 
-## Точки принятия решений
+## Decision points
 
-После триажа определи:
+After triage, determine:
 
-1. **Sysroot** — по arch + libc (см. `arch-adapters.md`)
-2. **Инструменты статики** — r2, r2 + r2ghidra, или Ghidra headless
-3. **Выполнимость динамики** — QEMU-жизнеспособность для этой архитектуры
-4. **Начальные гипотезы** — что бинарник, вероятно, делает
+1. **Sysroot** — by arch + libc (see `arch-adapters.md`)
+2. **Static analysis tooling** — r2, r2 + r2ghidra, or Ghidra headless
+3. **Dynamic feasibility** — whether QEMU is viable for this architecture
+4. **Initial hypotheses** — what the binary probably does
 
-## Следующая фаза
+## Next phase
 
-→ `static-analysis.md` для перечисления функций
-→ или `dynamic-analysis.md`, если приоритет — наблюдение поведения
+→ `static-analysis.md` to enumerate functions
+→ or `dynamic-analysis.md` if observing behavior is the priority

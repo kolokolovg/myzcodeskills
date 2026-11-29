@@ -92,7 +92,7 @@ by the requirements, not the other way around.
   language, with error context.
 - Conversions via `From<SourceError>` (or `#[from]` when the meaning
   is preserved), propagation with the `?` operator.
-- `.unwrap()` only in tests. `.expect("почему инвариант верен")` only
+- `.unwrap()` only in tests. `.expect("why the invariant holds")` only
   with a documented and provable invariant.
 - `Result<T, E>` for all fallible operations; `Option<T>` only for
   genuinely optional values, not as an error code.
@@ -307,7 +307,7 @@ Reasons to check (a smell by itself does not prove a bug):
 - Separate: a reproduced defect; a statically confirmed scenario; an
   unconfirmed risk; a contradiction between
   requirements/documentation.
-- A finding needs `путь:строки`, preconditions, the call path, a
+- A finding needs `path:lines`, preconditions, the call path, a
   provable consequence, existing safeguards, and test gaps. Sort by
   importance; list smells and hypotheses separately.
 - Don't attribute a leak, data loss, deadlock, or attack exposure

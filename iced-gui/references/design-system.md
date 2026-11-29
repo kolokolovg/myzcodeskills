@@ -1,54 +1,54 @@
-# Дизайн-дисциплина iced UI
+# iced UI design discipline
 
-Модель без явных дизайн-ограничений стабильно выдаёт зажатый, плоский
-интерфейс: одинаковые отступы, отсутствие иерархии, кривые кнопки.
-Правила ниже — минимальный барьер «выглядит сделанным». Это дисциплина
-значений, а не вкусы: шкалы фиксированы константами, произвольные
-пиксели — находка ревью.
+A model without explicit design constraints reliably produces a cramped,
+flat interface: identical spacing everywhere, no hierarchy, crooked buttons.
+The rules below are the minimum "looks finished" bar. This is a discipline
+of values, not tastes: the scales are fixed by constants, arbitrary pixels
+are a review finding.
 
-## Шкала отступов
+## Spacing scale
 
-Все отступы — из шкалы, никаких произвольных значений:
+All spacing comes from the scale, no arbitrary values:
 
 ```rust
 mod spacing {
-    pub const XXS: u16 = 2;   // иконка ↔ подпись в компактном элементе
-    pub const XS: u16 = 4;    // внутренние зазоры checkbox/radio
-    pub const SM: u16 = 8;    // связанные элементы: подпись и её поле
-    pub const MD: u16 = 12;   // братья внутри группы: пункты списка, поля формы
-    pub const BASE: u16 = 16; // стандартный padding, расстояние между группами
-    pub const LG: u16 = 24;   // между секциями вида
-    pub const XL: u16 = 32;   // крупные разделители, padding панелей
-    pub const XXL: u16 = 48;  // поля страницы
+    pub const XXS: u16 = 2;   // icon ↔ label in a compact element
+    pub const XS: u16 = 4;    // inner gaps of checkbox/radio
+    pub const SM: u16 = 8;    // related elements: a label and its field
+    pub const MD: u16 = 12;   // siblings within a group: list items, form fields
+    pub const BASE: u16 = 16; // standard padding, distance between groups
+    pub const LG: u16 = 24;   // between view sections
+    pub const XL: u16 = 32;   // large dividers, panel padding
+    pub const XXL: u16 = 48;  // page margins
 }
 ```
 
-Минимумы, ниже которых не опускаться:
+Minimums not to go below:
 
-- padding окна/страницы ≥ 32 (крайний случай 24); контент никогда не
-  касается краёв окна;
-- между секциями ≥ 24; внутри группы 8–12;
-- кнопки ≥ 12 вертикаль / 24 горизонтали;
-- между полями формы ≥ 12; карточки/панели — padding 24–32.
+- window/page padding ≥ 32 (24 in extreme cases); content never touches
+  the window edges;
+- between sections ≥ 24; inside a group 8–12;
+- buttons ≥ 12 vertical / 24 horizontal;
+- between form fields ≥ 12; cards/panels — padding 24–32.
 
-## Правило близости
+## Proximity rule
 
-Интервал МЕЖДУ группами всегда больше интервала ВНУТРИ группы — так
-человек читает группировку. Пункты карточки на 8 — значит карточки
-минимум на 16. Одинаковый отступ везде уничтожает иерархию: варьируй
-его сознательно.
+The gap BETWEEN groups is always larger than the gap WITHIN a group — that
+is how a person reads the grouping. Card items at 8 means the cards
+themselves at least at 16. The same spacing everywhere destroys hierarchy:
+vary it deliberately.
 
-## Типографика
+## Typography
 
-| Роль | Размер | Применение |
+| Role | Size | Use |
 |------|--------|------------|
-| Display | 36–48 | счётчики, сплэш |
-| H1 | 28–32 | заголовок экрана |
-| H2 | 22–24 | секция |
-| H3 | 18–20 | заголовок карточки |
-| Body | 14–16 | основной текст (дефолт iced ≈ 16) |
-| Caption | 12–13 | вторичное: таймстемпы, подсказки |
-| Micro | 10–11 | бейджи, статусы |
+| Display | 36–48 | counters, splash screen |
+| H1 | 28–32 | screen title |
+| H2 | 22–24 | section |
+| H3 | 18–20 | card title |
+| Body | 14–16 | main text (iced default ≈ 16) |
+| Caption | 12–13 | secondary: timestamps, hints |
+| Micro | 10–11 | badges, statuses |
 
 ```rust
 mod font_size {
@@ -60,48 +60,48 @@ mod font_size {
 }
 ```
 
-- ≤ 3–4 размеров на экран. Иерархия = размер + насыщенность + цвет,
-  не только размер.
-- Заголовки — полная непрозрачность; подписи — приглушённый цвет
-  (`text::secondary`), вторичное ~60–70%, muted ~40%.
+- ≤ 3–4 sizes per screen. Hierarchy = size + weight + color, not size
+  alone.
+- Headings — full opacity; captions — muted color (`text::secondary`),
+  secondary ~60–70%, muted ~40%.
 
-## Цвета
+## Colors
 
-- Источник — палитра темы (`theme.extended_palette()`), а не хардкод:
-  стиль обязан следовать за темой пользователя. Сырые константы —
-  только для того, чего в палитре нет (брендовый акцент), и одним
-  семантическим модулем (`colors::ACCENT`, не `red`/`blue`).
-- Чистые `#000`/`#FFF` не использовать — слишком жёсткий контраст.
-- Один акцент + семантика (`success`/`danger`/`warning`) + нейтрали.
-  «Радуга» из пяти цветов — анти-паттерн.
-- Интерактивное обязано отличаться от статичного текста цветом,
-  фоном или рамкой; hover — видимая смена фона/цвета.
+- The source is the theme palette (`theme.extended_palette()`), not hard-coded
+  values: the style must follow the user's theme. Raw constants — only for
+  what the palette lacks (a brand accent), and in a single semantic module
+  (`colors::ACCENT`, not `red`/`blue`).
+- Do not use pure `#000`/`#FFF` — the contrast is too harsh.
+- One accent + semantics (`success`/`danger`/`warning`) + neutrals.
+  A "rainbow" of five colors is an anti-pattern.
+- Interactive elements must differ from static text by color, background or
+  border; hover — a visible background/color change.
 
-## Пять вопросов экрана
+## The five questions of a screen
 
-Каждый вид должен отвечать без подсказок:
+Every view must answer them without prompting:
 
-1. Что это за экран? — явный заголовок (H1/H2).
-2. Какие тут секции? — группировка отступами/контейнерами/линиями.
-3. Что интерактивно? — кнопки и поля визуально отличаются от текста.
-4. Что делать первым? — один primary-экшен, акцентный и заметный.
-5. Что второстепенно? — caption-размер и muted-цвет.
+1. What is this screen? — an explicit heading (H1/H2).
+2. What sections are here? — grouping by spacing/containers/rules.
+3. What is interactive? — buttons and fields look different from text.
+4. What to do first? — one primary action, accent-colored and prominent.
+5. What is secondary? — caption size and muted color.
 
-## Паттерны layout'а
+## Layout patterns
 
 Sidebar + content:
 
 ```rust
 row![
-    container(column![ /* навигация */ ].spacing(spacing::SM))
+    container(column![ /* navigation */ ].spacing(spacing::SM))
         .width(240).height(Fill).padding(spacing::LG),
     rule::vertical(1),
-    container(scrollable(column![ /* контент */ ].spacing(spacing::LG)))
+    container(scrollable(column![ /* content */ ].spacing(spacing::LG)))
         .width(Fill).padding(spacing::XL),
 ]
 ```
 
-Карточка — контейнер с фоном weak, скруглением и рамкой:
+A card — a container with a weak background, rounded corners and a border:
 
 ```rust
 fn card_style(theme: &Theme) -> container::Style {
@@ -115,9 +115,9 @@ fn card_style(theme: &Theme) -> container::Style {
 }
 ```
 
-Скругления: кнопки 6–8, карточки 8–12, модалки 12–16, поля 4–8.
+Corner radii: buttons 6–8, cards 8–12, modals 12–16, fields 4–8.
 
-Поле с подписью — фабрика, не копипаста:
+A field with a label — a factory, not copy-paste:
 
 ```rust
 fn labeled_field<'a>(
@@ -131,33 +131,32 @@ fn labeled_field<'a>(
 }
 ```
 
-Формы: `max_width(400)` + `center_x(Fill)` — узкая колонка по центру,
-не растянутая на всё окно.
+Forms: `max_width(400)` + `center_x(Fill)` — a narrow column in the center,
+not stretched across the whole window.
 
-## Кнопочная иерархия
+## Button hierarchy
 
-На экране максимум ОДНА primary (`button::primary`) — главное действие.
-Прочие: `button::secondary` (альтернатива), `button::danger`
-(разрушительное), `button::text` (минимальный акцент). Горизонтальный
-padding кнопки ≥ 2× вертикального (10/20, 12/28) — иначе «квадрат».
+At most ONE primary button per screen (`button::primary`) — the main action.
+The rest: `button::secondary` (an alternative), `button::danger`
+(destructive), `button::text` (minimal emphasis). A button's horizontal
+padding ≥ 2× its vertical (10/20, 12/28) — otherwise it turns out "square".
 
-## Состояния
+## States
 
-- **Disabled**: `on_press_maybe(None)` — элемент виден, но приглушён.
-  Прятать нельзя: пользователь должен видеть, что действие существует.
-- **Empty**: пустой список — не пустая область, а подсказка («пока
-  пусто → что нажать») в центре зоны, caption-цветом.
-- **Loading**: явная индикация на время async (текст/`progress_bar`),
-  в идеале — блокирующая повторный submit.
+- **Disabled**: `on_press_maybe(None)` — the element is visible but dimmed.
+  Never hide it: the user must see that the action exists.
+- **Empty**: an empty list is not an empty area but a hint ("nothing here
+  yet → what to click") in the center of the zone, in caption color.
+- **Loading**: explicit indication while async work runs (text/`progress_bar`),
+  ideally one that blocks a repeated submit.
 
-## Анти-паттерны дизайна
+## Design anti-patterns
 
-- нет padding у внешнего контейнера (контент у края окна);
-- одинаковый интервал везде — нет группировки;
-- ≥ 2 primary-кнопок на экране;
-- мелкий текст в огромной кнопке (или наоборот) — пропорции;
-- стены текста без заголовков/отступов/размеров;
-- зажатые поля ввода: нужен и внутренний padding, и интервал между;
-- невидимые кликабельные элементы (нет цвета/фона/рамки);
-- рассинхрон выравнивания: в колонке один левый край, в строке один
-  центр по вертикали.
+- no padding on the outer container (content against the window edge);
+- the same spacing everywhere — no grouping;
+- ≥ 2 primary buttons on a screen;
+- small text in a huge button (or vice versa) — proportions;
+- walls of text without headings/spacing/size differences;
+- cramped input fields: both inner padding and spacing between them are needed;
+- invisible clickable elements (no color/background/border);
+- misaligned: in a column one left edge, in a row one vertical center.

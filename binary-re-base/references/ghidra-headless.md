@@ -1,25 +1,25 @@
-# Ghidra headless: руководство
+# Ghidra headless: guide
 
-`analyzeHeadless` даёт анализ и декомпиляцию из командной строки без GUI —
-основа автоматизированных пайплайнов и агентного анализа.
+`analyzeHeadless` gives analysis and decompilation from the command line
+without a GUI — the basis for automated pipelines and agent-driven analysis.
 
-## Базовое использование
+## Basic usage
 
 ```bash
 analyzeHeadless <project_location> <project_name> [options]
 ```
 
-### Минимальный пример
+### Minimal example
 
 ```bash
-# проанализировать и сразу удалить проект
+# analyze and delete the project right away
 analyzeHeadless /tmp/ghidra_proj proj \
   -import binary \
   -overwrite \
   -deleteProject
 ```
 
-### С явным процессором
+### With an explicit processor
 
 ```bash
 analyzeHeadless /tmp/ghidra_proj proj \
@@ -29,9 +29,9 @@ analyzeHeadless /tmp/ghidra_proj proj \
   -deleteProject
 ```
 
-## Строки процессоров
+## Processor strings
 
-| Архитектура | Processor String |
+| Architecture | Processor String |
 |--------------|------------------|
 | ARM 32-bit (v7) | `ARM:LE:32:v7` |
 | ARM 32-bit (Cortex) | `ARM:LE:32:Cortex` |
@@ -42,20 +42,20 @@ analyzeHeadless /tmp/ghidra_proj proj \
 | MIPS 64 LE | `MIPS:LE:64:default` |
 | PowerPC 32 BE | `PowerPC:BE:32:default` |
 
-Без `-processor` Ghidra определит архитектуру автоматически — используй
-авто-детект, если не уверен.
+Without `-processor` Ghidra detects the architecture automatically — use
+auto-detection if you are not sure.
 
-## Запуск скриптов
+## Running scripts
 
 ```bash
-# postScript — после анализа
+# postScript — after the analysis
 analyzeHeadless /tmp/proj proj \
   -import binary -overwrite \
   -scriptPath /path/to/scripts \
   -postScript MyScript.java arg1 arg2 \
   -deleteProject
 
-# preScript — до анализа
+# preScript — before the analysis
 analyzeHeadless /tmp/proj proj \
   -import binary -overwrite \
   -preScript SetupScript.java \
@@ -63,9 +63,9 @@ analyzeHeadless /tmp/proj proj \
   -deleteProject
 ```
 
-## Полезные скрипты экспорта
+## Useful export scripts
 
-### Экспорт функций в JSON
+### Exporting functions to JSON
 
 **ExportFunctions.java:**
 ```java
@@ -94,7 +94,7 @@ public class ExportFunctions extends GhidraScript {
 }
 ```
 
-### Экспорт декомпиляции
+### Exporting decompilation
 
 **ExportDecompilation.java:**
 ```java
@@ -132,7 +132,7 @@ public class ExportDecompilation extends GhidraScript {
         for (Function f : fm.getFunctions(true)) {
             if (f.getName().equals(name)) return f;
         }
-        // попробовать как адрес
+        // try it as an address
         try {
             return fm.getFunctionAt(currentProgram.getAddressFactory()
                 .getAddress(name));
@@ -143,7 +143,7 @@ public class ExportDecompilation extends GhidraScript {
 }
 ```
 
-### Экспорт строк
+### Exporting strings
 
 **ExportStrings.java:**
 ```java
@@ -174,7 +174,7 @@ public class ExportStrings extends GhidraScript {
 }
 ```
 
-### Экспорт кросс-ссылок
+### Exporting cross-references
 
 **ExportXrefs.java:**
 ```java
@@ -205,33 +205,33 @@ public class ExportXrefs extends GhidraScript {
 }
 ```
 
-## Опции командной строки
+## Command-line options
 
-| Опция | Описание |
+| Option | Description |
 |-------|----------|
-| `-import <file>` | импортировать файл |
-| `-overwrite` | перезаписать проект |
-| `-deleteProject` | удалить проект по завершении |
-| `-noanalysis` | пропустить авто-анализ |
-| `-processor <spec>` | процессор/архитектура |
-| `-scriptPath <dir>` | каталог со скриптами |
-| `-preScript` / `-postScript` | скрипты до/после анализа |
-| `-max-cpu <N>` | максимум ядер |
-| `-analysisTimeoutPerFile <secs>` | таймаут анализа |
+| `-import <file>` | file to import |
+| `-overwrite` | overwrite the project |
+| `-deleteProject` | delete the project on completion |
+| `-noanalysis` | skip auto-analysis |
+| `-processor <spec>` | processor/architecture |
+| `-scriptPath <dir>` | directory with scripts |
+| `-preScript` / `-postScript` | scripts before/after the analysis |
+| `-max-cpu <N>` | maximum number of cores |
+| `-analysisTimeoutPerFile <secs>` | analysis timeout |
 
-## Память
+## Memory
 
 ```bash
-# в скрипте analyzeHeadless:
+# in the analyzeHeadless script:
 MAXMEM=4G
 
-# или через окружение:
+# or via the environment:
 export _JAVA_OPTIONS="-Xmx4g"
 ```
 
-## Захват вывода
+## Capturing output
 
-Ghidra печатает в stdout; для парсинга:
+Ghidra prints to stdout; for parsing:
 
 ```bash
 analyzeHeadless /tmp/proj proj \
@@ -240,26 +240,26 @@ analyzeHeadless /tmp/proj proj \
   -deleteProject 2>/dev/null | tail -1 > functions.json
 ```
 
-## Ошибки
+## Errors
 
-| Ошибка | Причина | Решение |
+| Error | Cause | Solution |
 |--------|---------|---------|
-| `Unable to determine language` | неизвестная арх | задать `-processor` |
-| `OutOfMemoryError` | heap | увеличить MAXMEM |
-| `Analysis timeout` | сложный бинарник | `-analysisTimeoutPerFile` |
-| `Script not found` | путь | проверить `-scriptPath` |
+| `Unable to determine language` | unknown arch | specify `-processor` |
+| `OutOfMemoryError` | heap | increase MAXMEM |
+| `Analysis timeout` | complex binary | `-analysisTimeoutPerFile` |
+| `Script not found` | path | check `-scriptPath` |
 
-Дебаг: добавь `-log /tmp/ghidra.log`.
+Debugging: add `-log /tmp/ghidra.log`.
 
-## Совместно с r2
+## Together with r2
 
-Ghidra — когда r2ghidra не справляется:
+Ghidra — when r2ghidra does not cope:
 
 ```bash
-# сначала r2
+# r2 first
 r2 -q -c 'pdgj @sym.complex_func' binary
 
-# если вывод плох — Ghidra
+# if the output is poor — Ghidra
 analyzeHeadless /tmp/proj proj \
   -import binary \
   -processor ARM:LE:32:v7 \
@@ -267,7 +267,7 @@ analyzeHeadless /tmp/proj proj \
   -deleteProject 2>/dev/null | tail -1
 ```
 
-## Батч-обработка
+## Batch processing
 
 ```bash
 for bin in binaries/*; do

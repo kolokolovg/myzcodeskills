@@ -29,15 +29,15 @@ repository stores and fetches.
 
 ```
 com.acme.orders
-├── domain/            # сущности, value objects, порты, доменные события
+├── domain/            # entities, value objects, ports, domain events
 │   ├── Order.java
-│   └── OrderRepository.java   # интерфейс!
-├── application/       # use cases, оркестрация, транзакции
+│   └── OrderRepository.java   # an interface!
+├── application/       # use cases, orchestration, transactions
 │   └── PlaceOrderService.java
 ├── adapter/
-│   ├── in/web/        # REST: контроллеры, request/response DTO, мапперы
-│   └── out/persistence/ # JPA: entities, Spring Data repositories, мапперы
-└── infrastructure/    # конфигурация Spring, бины, общая обвязка
+│   ├── in/web/        # REST: controllers, request/response DTOs, mappers
+│   └── out/persistence/ # JPA: entities, Spring Data repositories, mappers
+└── infrastructure/    # Spring configuration, beans, shared plumbing
 ```
 
 The modular variant (Gradle multi-module / Maven multi-module):

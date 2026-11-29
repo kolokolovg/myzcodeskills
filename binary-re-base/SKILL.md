@@ -27,11 +27,11 @@ Before running `file`, `strings`, `rabin2` or `r2` on a binary:
 Before starting the analysis, check availability:
 
 ```bash
-rabin2 -v   # триаж, обязателен
-r2 -v       # статика, обязателен
-qemu-arm --version        # динамика кросс-арх, обязателен для не-x86
-gdb-multiarch --version   # отладка кросс-арх
-# декомпиляция (опционально):
+rabin2 -v   # triage, required
+r2 -v       # static analysis, required
+qemu-arm --version        # cross-arch dynamic analysis, required for non-x86
+gdb-multiarch --version   # cross-arch debugging
+# decompilation (optional):
 r2 -qc 'pdg?' - 2>/dev/null | grep -q Usage && echo "r2ghidra OK" || echo "r2ghidra missing"
 ```
 
@@ -39,7 +39,7 @@ A tool is missing (or its version is below the minimum) → follow the
 installation protocol in `references/tool-setup.md`: check the freshness of
 the system repository (`apt-cache policy`/`madison`, without sudo) and the
 latest upstream release, then offer the user a choice — a local installation
-into `<проект>/.tools/` (without sudo, a build with a prefix or a vendor
+into `<project>/.tools/` (without sudo, a build with a prefix or a vendor
 release) or a system-wide installation with a ready-made command. Never run
 `sudo` yourself — only compose the command for the user to run.
 No r2/Ghidra at all → work via the binutils/LLVM fallback (readelf, objdump,
@@ -52,14 +52,14 @@ explicitly lower the confidence in the final report.
 ## Standard analysis flow
 
 ```
-1. Триаж            → references/triage.md
-   └─ архитектура, ABI, libc, зависимости, capabilities
-2. Статика          → references/static-analysis.md
-   └─ функции, строки, xrefs, декомпиляция (r2 + Ghidra)
-3. Динамика         → references/dynamic-analysis.md   (если безопасно; HITL-гейт!)
-   └─ syscalls, сеть, файловый доступ (QEMU/GDB/Frida)
-4. Синтез           → references/synthesis.md
-   └─ структурированный отчёт с evidences и уровнями уверенности
+1. Triage           → references/triage.md
+   └─ architecture, ABI, libc, dependencies, capabilities
+2. Static analysis  → references/static-analysis.md
+   └─ functions, strings, xrefs, decompilation (r2 + Ghidra)
+3. Dynamic analysis → references/dynamic-analysis.md   (if safe; HITL gate!)
+   └─ syscalls, network, file access (QEMU/GDB/Frida)
+4. Synthesis        → references/synthesis.md
+   └─ structured report with evidence and confidence levels
 ```
 
 Read the reference files as you enter each phase, not all at once.
@@ -75,14 +75,14 @@ Specialized reference guides:
 ## Agent loop
 
 ```
-0. I/O SANITY  → сравнить известные входы/выходы (если есть)
-1. OBSERVE     → собрать факты инструментами
-2. HYPOTHESIZE → сформировать теории из фактов
-3. PLAN        → спроектировать эксперименты для проверки
-4. EXECUTE     → запустить инструменты (опасное — через HITL-гейт)
-5. RECORD      → зафиксировать наблюдения в журнале
-6. UPDATE      → подтвердить/опровергнуть гипотезы
-7. LOOP        → пока понимание не станет достаточным
+0. I/O SANITY  → compare the known inputs/outputs (if any)
+1. OBSERVE     → collect facts with tools
+2. HYPOTHESIZE → form theories from the facts
+3. PLAN        → design experiments to verify them
+4. EXECUTE     → run the tools (anything dangerous — through the HITL gate)
+5. RECORD      → write the observations down in the journal
+6. UPDATE      → confirm/refute the hypotheses
+7. LOOP        → until the understanding is sufficient
 ```
 
 ### Step 0: first compare the known I/O (critical)
@@ -92,7 +92,7 @@ starting at byte N") — compare them BEFORE dissecting the code. This often
 reveals the problem category without disassembly:
 
 ```bash
-# кросс-арх через QEMU (после одобрения человеком!):
+# cross-arch via QEMU (after human approval!):
 qemu-arm -L /usr/arm-linux-gnueabihf -- ./binary input.txt > actual_output.txt
 diff expected_output.txt actual_output.txt
 cmp -l expected_output.txt actual_output.txt | head -20
@@ -114,7 +114,7 @@ passed off as fact.
 
 ## Session journal (persistence across sessions)
 
-Knowledge is persisted in `~/.binary-re/sessions/<sha256-первые12>.md` files.
+Knowledge is persisted in `~/.binary-re/sessions/<sha256-first12>.md` files.
 The record format is uniform so the journals are greppable:
 
 ```
@@ -148,8 +148,8 @@ last phase.
 ### Searching past analyses
 
 ```bash
-grep -rn "\[BINARY-RE" ~/.binary-re/sessions/ | grep -i "ARM"        # все ARM-анализы
-grep -rn "HYPOTHESIS:" ~/.binary-re/sessions/ | grep -i "hardcoded"  # где были находки
+grep -rn "\[BINARY-RE" ~/.binary-re/sessions/ | grep -i "ARM"        # all ARM analyses
+grep -rn "HYPOTHESIS:" ~/.binary-re/sessions/ | grep -i "hardcoded"  # where findings were made
 ```
 
 After each phase, append records to the session file (the templates are at
@@ -171,12 +171,12 @@ the end of each phase reference file).
 ### Minimal command set
 
 ```bash
-rabin2 -I binary              # метаданные
-rabin2 -l binary              # зависимости
-rabin2 -zz binary             # строки
-r2 -q -c 'aa; aflj' binary    # функции (JSON)
-r2 -q -c 'izj' binary         # строки (JSON)
-qemu-arm -L /usr/arm-linux-gnueabihf -strace ./binary   # динамика ARM32
+rabin2 -I binary              # metadata
+rabin2 -l binary              # dependencies
+rabin2 -zz binary             # strings
+r2 -q -c 'aa; aflj' binary    # functions (JSON)
+r2 -q -c 'izj' binary         # strings (JSON)
+qemu-arm -L /usr/arm-linux-gnueabihf -strace ./binary   # ARM32 dynamic run
 ```
 
 ### r2: prefer JSON output

@@ -45,12 +45,12 @@ Message rules:
 ## Running the application
 
 ```rust
-// Минимум: State обязана реализовывать Default
+// Minimum: State must implement Default
 fn main() -> iced::Result {
     iced::run(update, view)
 }
 
-// Полный билдер: тема, подписки, окно, boot
+// Full builder: theme, subscriptions, window, boot
 fn main() -> iced::Result {
     iced::application("My App", update, view)
         .theme(theme)                 // fn(&State) -> Theme
@@ -59,7 +59,7 @@ fn main() -> iced::Result {
         .run()
 }
 
-// Async-инициализация вместо Default: boot возвращает (State, Task)
+// Async initialization instead of Default: boot returns (State, Task)
 fn boot() -> (State, Task<Message>) { /* ... */ }
 // iced::application(boot, update, view)...
 ```
@@ -201,7 +201,7 @@ button("Save")
                 border: Border::default().rounded(8),
                 ..button::Style::default()
             },
-            other => button::primary(theme, other), // fallback на готовый стиль
+            other => button::primary(theme, other), // fall back to a ready-made style
         }
     })
 ```

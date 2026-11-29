@@ -1,172 +1,172 @@
-# Справочник команд radare2 (оптимизирован для LLM)
+# radare2 command reference (optimized for LLMs)
 
-Большинство команд r2 строятся по паттернам: база — `afl` (analyze function
-list); JSON-выход — суффикс `j` (`aflj`); quiet — суффикс `q` (`aflq`);
-по адресу — `@` (`afl @addr`).
+Most r2 commands are built on patterns: the base is `afl` (analyze function
+list); JSON output — the `j` suffix (`aflj`); quiet — the `q` suffix (`aflq`);
+at an address — `@` (`afl @addr`).
 
-**Всегда предпочитай суффикс `j`** — детерминированный парсинг, фильтрация
-jq, меньше галлюцинаций, стабильно между версиями r2.
+**Always prefer the `j` suffix** — deterministic parsing, jq filtering,
+fewer hallucinations, stable across r2 versions.
 
-## Команды анализа
+## Analysis commands
 
-### Инициализация
+### Initialization
 
-| Команда | Назначение | Когда |
+| Command | Purpose | When |
 |---------|-----------|-------|
-| `aa` | базовый анализ всего | по умолчанию |
-| `aaa` | + автоимена | маленькие бинарники (<500KB) |
-| `aaaa` | полный анализ | только очень маленькие |
-| `aac` | анализ вызовов функций | после `aa`, больше ссылок |
-| `aar` | анализ ссылок на данные | data references |
+| `aa` | basic analysis of everything | by default |
+| `aaa` | + auto-names | small binaries (<500KB) |
+| `aaaa` | full analysis | only very small ones |
+| `aac` | function call analysis | after `aa`, more references |
+| `aar` | data reference analysis | data references |
 
-Лучший принцип: начни с `aa`, добавляй по необходимости.
+Best principle: start with `aa`, add as needed.
 
-### Анализ функций
+### Function analysis
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `afl` | текст | список всех функций |
-| `aflj` | JSON | функции как JSON-массив |
-| `afll` | текст | подробный список |
-| `afi @addr` | текст | информация о функции |
-| `afij @addr` | JSON | то же как JSON |
-| `afn name @addr` | — | переименовать функцию |
-| `afs @addr` | текст | сигнатура функции |
+| `afl` | text | list of all functions |
+| `aflj` | JSON | functions as a JSON array |
+| `afll` | text | detailed list |
+| `afi @addr` | text | function information |
+| `afij @addr` | JSON | the same as JSON |
+| `afn name @addr` | — | rename a function |
+| `afs @addr` | text | function signature |
 
-### Кросс-ссылки
+### Cross-references
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `axt @addr` | текст | xrefs К адресу (кто использует?) |
-| `axtj @addr` | JSON | xrefs К как JSON |
-| `axf @addr` | текст | xrefs ОТ адреса (кого вызывает?) |
-| `axfj @addr` | JSON | xrefs ОТ как JSON |
+| `axt @addr` | text | xrefs TO the address (who uses it?) |
+| `axtj @addr` | JSON | xrefs TO as JSON |
+| `axf @addr` | text | xrefs FROM the address (whom does it call?) |
+| `axfj @addr` | JSON | xrefs FROM as JSON |
 
-### Переменные и аргументы
+### Variables and arguments
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `afv @addr` | текст | переменные функции |
-| `afvj @addr` | JSON | переменные как JSON |
-| `afvn old new` | — | переименовать переменную |
-| `afvt var type` | — | задать тип переменной |
+| `afv @addr` | text | function variables |
+| `afvj @addr` | JSON | variables as JSON |
+| `afvn old new` | — | rename a variable |
+| `afvt var type` | — | set a variable type |
 
-## Информационные команды
+## Information commands
 
-### Метаданные бинарника
+### Binary metadata
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `i` / `ij` | текст/JSON | сводка по файлу |
-| `iI` / `iIj` | текст/JSON | информация о бинарнике |
-| `ie` / `iej` | текст/JSON | точки входа |
-| `iM` | текст | адрес main |
+| `i` / `ij` | text/JSON | file summary |
+| `iI` / `iIj` | text/JSON | binary information |
+| `ie` / `iej` | text/JSON | entry points |
+| `iM` | text | main address |
 
-### Импорты и экспорты
+### Imports and exports
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `ii` / `iij` | текст/JSON | импорты |
-| `iE` / `iEj` | текст/JSON | экспорты |
-| `il` / `ilj` | текст/JSON | библиотеки |
+| `ii` / `iij` | text/JSON | imports |
+| `iE` / `iEj` | text/JSON | exports |
+| `il` / `ilj` | text/JSON | libraries |
 
-### Символы и секции
+### Symbols and sections
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `is` / `isj` | текст/JSON | символы |
-| `iS` / `iSj` | текст/JSON | секции |
+| `is` / `isj` | text/JSON | symbols |
+| `iS` / `iSj` | text/JSON | sections |
 
-### Строки
+### Strings
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `iz` / `izj` | текст/JSON | строки в data-секциях |
-| `izz` / `izzj` | текст/JSON | все строки (включая код) |
+| `iz` / `izj` | text/JSON | strings in data sections |
+| `izz` / `izzj` | text/JSON | all strings (including code) |
 
-## Дизассемблирование
+## Disassembly
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `pd N` / `pdj N` | текст/JSON | N инструкций |
-| `pdf @addr` / `pdfj @addr` | текст/JSON | дизассемблик функции |
-| `pdr @addr` | текст | рекурсивный дизассемблик |
+| `pd N` / `pdj N` | text/JSON | N instructions |
+| `pdf @addr` / `pdfj @addr` | text/JSON | function disassembly |
+| `pdr @addr` | text | recursive disassembly |
 
-### Декомпиляция (r2ghidra)
+### Decompilation (r2ghidra)
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `pdg @addr` | текст | декомпиляция функции (pseudo-C) |
-| `pdgj @addr` | JSON | декомпиляция как JSON |
-| `pdga @addr` | текст | декомпиляция + ассемблер |
+| `pdg @addr` | text | function decompilation (pseudo-C) |
+| `pdgj @addr` | JSON | decompilation as JSON |
+| `pdga @addr` | text | decompilation + assembly |
 
-### Печать данных
+### Printing data
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `px N` / `pxj N` | hex/JSON | N байт |
-| `ps @addr` / `psj @addr` | текст/JSON | строка по адресу |
+| `px N` / `pxj N` | hex/JSON | N bytes |
+| `ps @addr` / `psj @addr` | text/JSON | string at the address |
 
-## Поиск
+## Search
 
-| Команда | Описание |
+| Command | Description |
 |---------|----------|
-| `/ string` | поиск строки |
-| `/j string` | поиск с JSON-выходом |
-| `/x AABB` / `/xj AABB` | поиск hex-байт |
-| `/R opcode` / `/Rj opcode` | поиск ROP-гаджетов |
-| `iz~pattern` | фильтр строк |
+| `/ string` | string search |
+| `/j string` | search with JSON output |
+| `/x AABB` / `/xj AABB` | hex byte search |
+| `/R opcode` / `/Rj opcode` | ROP gadget search |
+| `iz~pattern` | string filter |
 
-## Навигация (seek)
+## Navigation (seek)
 
-| Команда | Описание |
+| Command | Description |
 |---------|----------|
-| `s addr` | перейти на адрес |
-| `s sym.main` | перейти на символ |
-| `s+N` / `s-N` | вперёд/назад N байт |
-| `sr reg` | перейти на значение регистра |
+| `s addr` | go to an address |
+| `s sym.main` | go to a symbol |
+| `s+N` / `s-N` | forward/back N bytes |
+| `sr reg` | go to a register value |
 
-## Графы
+## Graphs
 
-| Команда | Вывод | Описание |
+| Command | Output | Description |
 |---------|-------|----------|
-| `agf` | ASCII | граф функции |
-| `agfd @addr` | DOT | граф функции (dot) |
+| `agf` | ASCII | function graph |
+| `agfd @addr` | DOT | function graph (dot) |
 | `agC` / `agCd` | ASCII/DOT | call graph |
-| `VV` | визуал | визуальный режим графов |
+| `VV` | visual | visual graph mode |
 
-## Конфигурация
+## Configuration
 
 ```bash
-e anal.timeout=120       # таймаут анализа, сек
-e anal.maxsize=67108864  # макс. размер функции (64MB)
-e scr.color=false        # без цветов (для парсинга)
-e cfg.json.num=true      # числа в JSON
+e anal.timeout=120       # analysis timeout, sec
+e anal.maxsize=67108864  # max function size (64MB)
+e scr.color=false        # no colors (for parsing)
+e cfg.json.num=true      # numbers in JSON
 
-# Архитектура, если авто-детект не сработал:
+# Architecture, if auto-detection failed:
 e asm.arch=arm
 e asm.bits=32
 
-e?anal              # список настроек анализа
+e?anal              # list of analysis settings
 ```
 
-## Итерация и скриптинг
+## Iteration and scripting
 
-| Синтаксис | Описание |
+| Syntax | Description |
 |-----------|----------|
-| `cmd @addr` | выполнить по адресу |
-| `cmd @@=addr1 addr2` | по нескольким адресам |
-| `cmd @@f` | по всем функциям |
-| `cmd @@s:string` | по всем строкам-матчам |
-| `cmd @@hit*` | по всем хитам поиска |
-| `cmd1;cmd2` | последовательно |
-| `cmd1 && cmd2` | вторая при успехе первой |
-| `.cmd` | интерпретировать вывод как команды |
-| `!shell_cmd` | шелл-команда |
+| `cmd @addr` | execute at an address |
+| `cmd @@=addr1 addr2` | at several addresses |
+| `cmd @@f` | over all functions |
+| `cmd @@s:string` | over all string matches |
+| `cmd @@hit*` | over all search hits |
+| `cmd1;cmd2` | sequentially |
+| `cmd1 && cmd2` | the second one if the first succeeds |
+| `.cmd` | interpret the output as commands |
+| `!shell_cmd` | shell command |
 
-## Примеры JSON-выхода
+## JSON output examples
 
-### Список функций
+### Function list
 
 ```json
 [
@@ -177,7 +177,7 @@ e?anal              # список настроек анализа
 ]
 ```
 
-### Кросс-ссылки
+### Cross-references
 
 ```json
 [
@@ -188,7 +188,7 @@ e?anal              # список настроек анализа
 ]
 ```
 
-### Строки
+### Strings
 
 ```json
 {
@@ -202,40 +202,40 @@ e?anal              # список настроек анализа
 }
 ```
 
-## Типовые воркфлоу
+## Typical workflows
 
-### Найти ключевые функции
+### Find the key functions
 
 ```bash
 aa
 aflj | jq 'length'
 aflj | jq '.[] | select(.name | contains("main"))'
-axtj @sym.imp.connect     # кто вызывает connect()?
+axtj @sym.imp.connect     # who calls connect()?
 ```
 
-### Проследить использование строки
+### Trace the use of a string
 
 ```bash
 izj | jq '.strings[] | select(.string | contains("password"))'
-# запомни vaddr
+# note the vaddr
 axtj @0xVADDR
 ```
 
-### Разобрать конкретную функцию
+### Dissect a specific function
 
 ```bash
 s sym.target_function
-pdf        # дизассемблик
-pdg        # декомпиляция
-afv        # локальные переменные
-axf        # кого вызывает
+pdf        # disassembly
+pdg        # decompilation
+afv        # local variables
+axf        # whom it calls
 ```
 
-## Батч-режим
+## Batch mode
 
 ```bash
-r2 -q -c 'aflj' binary                      # одна команда
-r2 -q -c 'aa; aflj; izj' binary             # несколько
-r2 -q -e anal.timeout=60 -c 'aa; aflj' binary  # с таймаутом
-r2 -q0 -c 'aa; aflj' binary                 # тихо, без баннера
+r2 -q -c 'aflj' binary                      # one command
+r2 -q -c 'aa; aflj; izj' binary             # several
+r2 -q -e anal.timeout=60 -c 'aa; aflj' binary  # with a timeout
+r2 -q0 -c 'aa; aflj' binary                 # quiet, no banner
 ```

@@ -50,8 +50,8 @@ is a finding.
 - Good code explains itself. A comment is an admission of defeat in
   naming; first try to fix the code.
 - Unacceptable: commented-out code, obvious comments
-  (`i++; // увеличиваем i`), "diary-style" ones
-  (`// изменил, чтобы работало`).
+  (`i++; // increment i`), "diary-style" ones
+  (`// changed this so it works`).
 - Acceptable: legal ones (`// (c) ...`), a warning about
   consequences, a TODO with context and author, javadoc for public
   APIs.
@@ -148,4 +148,4 @@ Don't set them up yourself — use what is already in the build.
 2. When editing: a minimal diff that follows the principles; don't
    refactor "while you're at it" what wasn't asked for.
 3. When reviewing: go through the checklist above and return a list
-   of `путь:строка — запах — как чинить`, sorted by importance.
+   of `path:line — smell — how to fix`, sorted by importance.

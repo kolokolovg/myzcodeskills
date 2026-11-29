@@ -1,32 +1,33 @@
-# Фаза 5: Синтез
+# Phase 5: Synthesis
 
-Собрать всё собранное знание в действующий результат: провалидировать
-гипотезы по evidences, выпустить структурированный отчёт с прослеживаемыми
-находками.
+Assemble all the collected knowledge into an actionable result: validate
+the hypotheses against evidence, produce a structured report with traceable
+findings.
 
-## Процесс синтеза
+## Synthesis process
 
-### Шаг 1: обзор evidences
+### Step 1: evidence review
 
-Собери всё из журнала сессии:
+Collect everything from the session journal:
 
-- **FACTS** из триажа (arch, ABI, зависимости, capabilities), статики
-  (функции, xrefs, декомпиляция), динамики (syscalls, сеть, файлы)
-- **HYPOTHESES** с подтверждающими/противоречащими evidences и статусами
-- **QUESTIONS** оставшиеся: блокирующие и открытые
+- **FACTS** from triage (arch, ABI, dependencies, capabilities), static
+  analysis (functions, xrefs, decompilation), dynamic analysis (syscalls,
+  network, files)
+- **HYPOTHESES** with supporting/contradicting evidence and statuses
+- **QUESTIONS** remaining: blocking and open
 
-### Шаг 2: валидация гипотез
+### Step 2: hypothesis validation
 
-| Состояние evidences | Статус | Действие |
+| Evidence state | Status | Action |
 |---------------------|--------|---------|
-| Сильная поддержка, нет противоречий | **Confirmed** | в выводы |
-| Часть поддерживает, часть противоречит | **Uncertain** | задокументировать обе стороны |
-| Сильные противоречия | **Refuted** | объяснить, почему неверно |
-| Нет evidences ни туда, ни туда | **Unvalidated** | listed as unknown |
+| Strong support, no contradictions | **Confirmed** | into the conclusions |
+| Partly supports, partly contradicts | **Uncertain** | document both sides |
+| Strong contradictions | **Refuted** | explain why it is wrong |
+| No evidence either way | **Unvalidated** | listed as unknown |
 
-### Шаг 3: корреляция между фазами
+### Step 3: cross-phase correlation
 
-Свяжи находки фаз друг с другом:
+Link the findings of the phases to each other:
 
 ```
 Static finding: Function at 0x8400 calls socket(), connect(), SSL_read()
@@ -38,9 +39,9 @@ Function 0x8400 is network initialization for telemetry submission
 to api.vendor.com:8443 over TLS.
 ```
 
-### Шаг 4: маппинг capabilities
+### Step 4: capability mapping
 
-Суммируй, что бинарник МОЖЕТ делать:
+Summarize what the binary CAN do:
 
 ```markdown
 ## Capabilities
@@ -60,19 +61,19 @@ to api.vendor.com:8443 over TLS.
 - [ ] Symmetric encryption (no AES/DES imports)
 ```
 
-### Шаг 5: поведенческое резюме
+### Step 5: behavior summary
 
-Задокументируй наблюдаемое/выведенное поведение: последовательность старта,
-поведение основного цикла, обработка ошибок.
+Document the observed/inferred behavior: the startup sequence, the main
+loop behavior, error handling.
 
-## Шаблон отчёта
+## Report template
 
 ```markdown
 # Binary Analysis Report
 
 ## Executive Summary
 
-[2–3 предложения о том, что найдено]
+[2–3 sentences about what was found]
 
 ## Artifact Information
 
@@ -90,9 +91,9 @@ to api.vendor.com:8443 over TLS.
 
 **File Type:** ELF [32/64]-bit [LSB/MSB] [executable/shared object]
 
-**Purpose (Hypothesis):** [что, как мы считаем, делает бинарник]
+**Purpose (Hypothesis):** [what we believe the binary does]
 
-**Confidence:** [High/Medium/Low] — [краткое обоснование]
+**Confidence:** [High/Medium/Low] — [brief justification]
 
 ## Capabilities Summary
 
@@ -100,7 +101,7 @@ to api.vendor.com:8443 over TLS.
 - [Capability 1] - Evidence: [source]
 
 ### Potential Capabilities (Unverified)
-- [Capability] - Reason: [почему подозреваем]
+- [Capability] - Reason: [why we suspect it]
 
 ## Technical Findings
 
@@ -156,37 +157,37 @@ to api.vendor.com:8443 over TLS.
 ## Appendices
 
 ### A. Tool Outputs
-[Обрезанные сырые выводы ключевых шагов]
+[Trimmed raw outputs of the key steps]
 
 ### B. Timeline
-[Хронология шагов анализа]
+[Chronology of the analysis steps]
 
 ### C. File Hashes
-[SHA256 всех проанализированных файлов]
+[SHA256 of all analyzed files]
 ```
 
-## Калибровка уверенности
+## Confidence calibration
 
-| Уровень | Значение | Требуемые evidences |
+| Level | Meaning | Evidence required |
 |---------|----------|---------------------|
-| **High** | почти наверняка | несколько независимых источников |
-| **Medium** | вероятно | есть evidences, нет противоречий |
-| **Low** | возможно | ограниченные evidences |
-| **Speculative** | догадка | по паттернам, без прямых evidences |
+| **High** | almost certain | several independent sources |
+| **Medium** | likely | evidence present, no contradictions |
+| **Low** | possible | limited evidence |
+| **Speculative** | a guess | based on patterns, no direct evidence |
 
-## Чек-лист качества отчёта
+## Report quality checklist
 
-- [ ] У каждой гипотезы явный статус (confirmed/refuted/uncertain)
-- [ ] У каждого вывода прослеживаемое evidence
-- [ ] Оставшиеся неизвестные задокументированы
-- [ ] Технические детали точны (адреса, имена)
-- [ ] Спекуляции не выдаются за факты
-- [ ] Рекомендации выполнимы
+- [ ] Every hypothesis has an explicit status (confirmed/refuted/uncertain)
+- [ ] Every conclusion has traceable evidence
+- [ ] Remaining unknowns are documented
+- [ ] Technical details are accurate (addresses, names)
+- [ ] Speculation is not passed off as fact
+- [ ] Recommendations are actionable
 
-## Форматы выхода
+## Output formats
 
-- **Markdown** — для человека (шаблон выше)
-- **JSON** — для инструментов/БД:
+- **Markdown** — for humans (template above)
+- **JSON** — for tools/databases:
 
 ```json
 {
@@ -203,8 +204,8 @@ to api.vendor.com:8443 over TLS.
 }
 ```
 
-- **STIX/TAXII** — для threat intelligence, если бинарник потенциально
-  вредоносный:
+- **STIX/TAXII** — for threat intelligence, if the binary is potentially
+  malicious:
 
 ```json
 {
@@ -218,7 +219,7 @@ to api.vendor.com:8443 over TLS.
 }
 ```
 
-## Запись в журнал сессии (финальная)
+## Session journal entry (final)
 
 ```
 [BINARY-RE:synthesis] {filename} (sha256: {hash})
@@ -251,5 +252,5 @@ Hypotheses: {confirmed}/{total}
 Questions: {answered}/{total}
 ```
 
-После синтеза: заархивируй артефакты анализа, при необходимости передай
-отчёт, зафиксируй lessons learned.
+After synthesis: archive the analysis artifacts, hand over the report if
+needed, record the lessons learned.

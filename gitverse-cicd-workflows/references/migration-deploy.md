@@ -169,13 +169,13 @@ jobs:
 More deploy examples (SSH to VMs, other clouds):
 https://gitverse.ru/actions/starter-workflows — official starter workflows
 repo (`deploy_workflows` folder), plus template gallery in repo CI/CD tab →
-"Новый workflow".
+"New workflow".
 
 ## GitVerse Pages from a workflow
 
 Requirements (else `deploy-pages` errors):
 
-1. Repo Settings → Pages: enable and set Source = **Воркфлоу** (Workflow).
+1. Repo Settings → Pages: enable and set Source = **Workflow**.
 2. Build static site; artifact **must contain `index.html`**.
 3. `actions/upload-pages-artifact` defaults to the `_site` directory — pass
    `path:` (e.g. `dist`) when different.
@@ -263,8 +263,8 @@ Wrap in a link to the CI/CD page:
 ```
 
 Default: last run on the default branch, else last run on any branch; unknown
-branch shows "no status". UI generator: CI/CD tab → workflow → ⋯ → Создать
-статус-бейдж. Private-repo badges require auth — don't embed them externally.
+branch shows "no status". UI generator: CI/CD tab → workflow → ⋯ → "Create
+status badge". Private-repo badges require auth — don't embed them externally.
 `WORKFLOW-FILE` is the file name (e.g. `main.yml`), not the `name:` field.
 
 ## Notifications

@@ -1,50 +1,50 @@
-# Фаза 4: Динамический анализ
+# Phase 4: Dynamic analysis
 
-Наблюдение реального поведения: проверить гипотезы статики, поймать данные,
-видимые только во время исполнения.
+Observe the real behavior: verify the static hypotheses, catch data that is
+only visible during execution.
 
-## Human-in-the-loop — обязательно
+## Human-in-the-loop — mandatory
 
-**Весь запуск бинарника — только после явного одобрения человека.**
+**Any execution of the binary — only after explicit human approval.**
 
-Перед каждым запуском:
-1. Подтверди, что конфигурация песочницы достаточна
-2. Проверь сетевую изоляцию, если требуется
-3. Опиши, что именно попытается сделать запуск
-4. Получи явное одобрение
+Before every run:
+1. Confirm that the sandbox configuration is sufficient
+2. Verify network isolation, if required
+3. Describe what exactly the run will attempt to do
+4. Get explicit approval
 
-По умолчанию: QEMU + `timeout 60` + переменные окружения очищены, сеть
-заблокирована, если человек не разрешил иное.
+By default: QEMU + `timeout 60` + environment variables cleared, the network
+blocked unless the human allows otherwise.
 
-## Платформенная матрица
+## Platform matrix
 
-| Хост | Целевая арх | Метод | Сложность |
+| Host | Target arch | Method | Difficulty |
 |------|-------------|-------|-----------|
-| Linux x86_64 | ARM32/64, MIPS | нативный `qemu-user` | низкая |
-| Linux x86_64 | x86-32 | нативно или `linux32` | низкая |
-| macOS | ARM32/64 | Docker + binfmt | средняя |
-| macOS | x86-32 | Docker `--platform linux/i386` | средняя |
-| Windows | любая | WSL2 → Linux-метод | средняя |
+| Linux x86_64 | ARM32/64, MIPS | native `qemu-user` | low |
+| Linux x86_64 | x86-32 | native or `linux32` | low |
+| macOS | ARM32/64 | Docker + binfmt | medium |
+| macOS | x86-32 | Docker `--platform linux/i386` | medium |
+| Windows | any | WSL2 → Linux method | medium |
 
-## Варианты анализа
+## Analysis options
 
-| Метод | Изоляция | Гранулярность | Для чего |
+| Method | Isolation | Granularity | What for |
 |-------|----------|---------------|----------|
-| QEMU -strace | высокая | syscall | первичное картирование поведения |
-| QEMU + GDB | высокая | инструкция | детальная отладка |
-| Docker | высокая | процесс | кросс-арх на macOS |
-| Frida | средняя | функция | хуки без перекомпиляции |
-| On-device | низкая | вся система | когда эмуляция не работает |
-| qemu-system + pexpect | высокая | вся система | прошивки и образы; user-mode мало (Вариант F) |
+| QEMU -strace | high | syscall | initial behavior mapping |
+| QEMU + GDB | high | instruction | detailed debugging |
+| Docker | high | process | cross-arch on macOS |
+| Frida | medium | function | hooks without recompilation |
+| On-device | low | whole system | when emulation does not work |
+| qemu-system + pexpect | high | whole system | firmware and images; when user-mode is not enough (Option F) |
 
-## Вариант A: QEMU user-mode со стрейсами syscall
+## Option A: QEMU user-mode with syscall traces
 
-Самый безопасный подход — изоляция плюс журналирование syscall.
+The safest approach — isolation plus syscall logging.
 
-### Подготовка
+### Preparation
 
 ```bash
-# Проверь sysroot
+# Check the sysroot
 ls /usr/arm-linux-gnueabihf/lib/libc.so*
 
 # ARM 32-bit
@@ -54,53 +54,53 @@ qemu-arm -L /usr/arm-linux-gnueabihf -strace -- ./binary
 qemu-aarch64 -L /usr/aarch64-linux-gnu -strace -- ./binary
 ```
 
-### Выбор sysroot
+### Choosing the sysroot
 
-| ABI бинарника | Sysroot | Флаг QEMU |
+| Binary ABI | Sysroot | QEMU flag |
 |---------------|---------|-----------|
 | ARM glibc hard-float | `/usr/arm-linux-gnueabihf` | `-L` |
 | ARM glibc soft-float | `/usr/arm-linux-gnueabi` | `-L` |
 | ARM64 glibc | `/usr/aarch64-linux-gnu` | `-L` |
-| ARM musl | нужен extraction (Alpine/устройство) | `-L` |
+| ARM musl | needs extraction (Alpine/device) | `-L` |
 
-### Контроль окружения
+### Environment control
 
 ```bash
-# Задать переменные
+# Set variables
 qemu-arm -L /sysroot -E HOME=/tmp -E USER=nobody -E LD_DEBUG=bindings -- ./binary
 
-# Снять опасные
+# Remove the dangerous ones
 qemu-arm -L /sysroot -U LD_PRELOAD -- ./binary
 ```
 
-### Паттерны в strace-выводе
+### Patterns in strace output
 
 ```bash
-# Сеть
+# Network
 openat.*socket
 connect(.*AF_INET
 sendto\|send\|write.*socket
 recvfrom\|recv\|read.*socket
 
-# Файлы
+# Files
 openat.*O_RDONLY.*"/etc
 openat.*O_WRONLY
 stat\|lstat.*"/
 
-# Процессы
+# Processes
 execve
 fork\|clone
 ```
 
-## Вариант B: QEMU + GDB для глубокой отладки
+## Option B: QEMU + GDB for deep debugging
 
-### Запуск бинарника под GDB
+### Running the binary under GDB
 
 ```bash
-# QEMU с gdbserver
+# QEMU with gdbserver
 qemu-arm -g 1234 -L /usr/arm-linux-gnueabihf ./binary &
 
-# Подключение gdb-multiarch
+# Connecting gdb-multiarch
 gdb-multiarch -q \
   -ex "set architecture arm" \
   -ex "target remote :1234" \
@@ -108,41 +108,41 @@ gdb-multiarch -q \
   ./binary
 ```
 
-### GDB-команды для реверса
+### GDB commands for reverse engineering
 
 ```gdb
-# Брейкпоинты
-break *0x8400              # по адресу
-break main                 # по символу
-break *0x8400 if $r0 == 5  # условный
+# Breakpoints
+break *0x8400              # by address
+break main                 # by symbol
+break *0x8400 if $r0 == 5  # conditional
 
-# Управление исполнением
+# Execution control
 continue
 stepi
 nexti
 finish
 
-# Инспекция
+# Inspection
 info registers
 x/20i $pc
 x/10wx $sp
 x/s 0x12345
 
-# Память
+# Memory
 find 0x8000, 0x10000, "pattern"
 dump memory /tmp/mem.bin 0x8000 0x9000
 ```
 
-### GEF-расширения
+### GEF extensions
 
 ```gdb
-gef> vmmap                 # layout памяти
+gef> vmmap                 # memory layout
 gef> checksec              # security features
-gef> context               # полное состояние
+gef> context               # full state
 gef> hexdump qword $sp 10
 ```
 
-### Батч-отладка
+### Batch debugging
 
 ```bash
 cat > analyze.gdb << 'EOF'
@@ -159,27 +159,28 @@ EOF
 gdb-multiarch -batch -x analyze.gdb ./binary
 ```
 
-## Вариант C: Frida (хуки функций)
+## Option C: Frida (function hooks)
 
-⚠️ **Архитектурное ограничение:** Frida требует нативного запуска и **не
-аттачится к QEMU-user-таргетам**.
+⚠️ **Architectural limitation:** Frida requires native execution and **does
+not attach to QEMU-user targets**.
 
-| Сценарий | Работает? | Альтернатива |
+| Scenario | Works? | Alternative |
 |----------|-----------|--------------|
-| Нативный бинарник (x86_64 на x86_64) | ✅ | — |
-| Кросс-арх под QEMU-user | ❌ | on-device frida-server |
-| Docker нативной архитектуры | ✅ | — |
-| Docker кросс-арх (эмуляция) | ❌ | on-device frida-server |
+| Native binary (x86_64 on x86_64) | ✅ | — |
+| Cross-arch under QEMU-user | ❌ | on-device frida-server |
+| Docker of the native architecture | ✅ | — |
+| Cross-arch Docker (emulation) | ❌ | on-device frida-server |
 
-Установка: `pip install frida-tools`. Для кросс-арх — frida-server на устройстве:
+Installation: `pip install frida-tools`. For cross-arch — frida-server on the
+device:
 
 ```bash
-# На устройстве: ./frida-server &
-# На хосте:
+# On the device: ./frida-server &
+# On the host:
 frida -H device:27042 -f ./binary -l hook.js --no-pause
 ```
 
-### Базовый хук
+### Basic hook
 
 ```javascript
 // hook_connect.js
@@ -205,7 +206,7 @@ Interceptor.attach(Module.findExportByName(null, "connect"), {
 frida -f ./binary -l hook_connect.js --no-pause
 ```
 
-### Трассировка всех вызовов библиотеки
+### Tracing all calls of a library
 
 ```javascript
 // trace_libcurl.js
@@ -221,7 +222,7 @@ if (libcurl) {
 }
 ```
 
-### Инспекция памяти
+### Memory inspection
 
 ```javascript
 // dump_memory.js
@@ -231,16 +232,16 @@ var data = base.add(0x1000).readByteArray(256);
 console.log(hexdump(data, { offset: 0, length: 256 }));
 ```
 
-## Вариант D: Docker для кросс-архитектуры (macOS/без QEMU)
+## Option D: Docker for cross-architecture (macOS/no QEMU)
 
-Одноразовая настройка binfmt:
+One-time binfmt setup:
 
 ```bash
 docker run --rm --privileged --platform linux/arm64 \
   tonistiigi/binfmt --install arm
 ```
 
-⚠️ На Colima маунть из `~/`, не из `/tmp` (могут молча фейлиться):
+⚠️ On Colima, mount from `~/`, not from `/tmp` (may fail silently):
 
 ```bash
 # ARM32
@@ -262,43 +263,45 @@ docker run --rm --platform linux/i386 -v ~/code/samples:/work:ro \
   i386/debian:bullseye-slim sh -c '/work/binary args'
 ```
 
-### Ограничения трассировки в Docker/QEMU user-mode
+### Tracing limitations in Docker/QEMU user-mode
 
-| Метод | Работает? | Альтернатива |
+| Method | Works? | Alternative |
 |-------|-----------|--------------|
-| strace | ❌ (ptrace не реализован) | `LD_DEBUG=files,libs` |
-| ltrace | ❌ | прямое наблюдение или Frida |
-| gdb | ✓ (через QEMU `-g`) | — |
+| strace | ❌ (ptrace not implemented) | `LD_DEBUG=files,libs` |
+| ltrace | ❌ | direct observation or Frida |
+| gdb | ✓ (via QEMU `-g`) | — |
 
-LD_DEBUG-опции: `libs` (поиск/загрузка библиотек), `files` (файлы при загрузке),
-`symbols` (резолв символов), `bindings` (детали биндинга), `all` (всё, verbose).
+LD_DEBUG options: `libs` (library search/loading), `files` (files at load
+time), `symbols` (symbol resolution), `bindings` (binding details), `all`
+(everything, verbose).
 
-## Вариант E: анализ на устройстве
+## Option E: on-device analysis
 
-Когда эмуляция не работает или нужно поведение реального железа:
+When emulation does not work, or real-hardware behavior is needed:
 
 ```bash
-# На устройстве (SSH/ADB):
+# On the device (SSH/ADB):
 gdbserver :1234 ./binary
 
-# На хосте (с port forward):
+# On the host (with port forward):
 ssh -L 1234:localhost:1234 user@device &
 gdb-multiarch -q -ex "target remote localhost:1234" ./binary
 
-# Remote strace (если доступен):
-# на устройстве: strace -f -o /tmp/trace.log ./binary
+# Remote strace (if available):
+# on the device: strace -f -o /tmp/trace.log ./binary
 # scp user@device:/tmp/trace.log .
 ```
 
-## Вариант F: qemu-system + pexpect (full-system, прошивки)
+## Option F: qemu-system + pexpect (full-system, firmware)
 
-Когда цель — целый образ (прошивка, ядро, rootfs) или user-mode QEMU
-недостаточен: нужны /dev, ioctl, драйверы, init-скрипты. Управление —
-серийной консолью через pexpect; полностью хедлесс. Запуск кода прошивки
-целиком — тот же HITL-гейт, что и для одиночного бинарника. Установка —
-apt-блок qemu-system-* в `tool-setup.md` («Хедлесс-расширения»).
+When the target is a whole image (firmware, kernel, rootfs) or QEMU
+user-mode is not enough: /dev, ioctl, drivers, init scripts are needed.
+Control via the serial console through pexpect; fully headless. Running
+firmware code as a whole goes through the same HITL gate as a single
+binary. Installation — the apt block for qemu-system-* in `tool-setup.md`
+("Headless extensions").
 
-### Прямой запуск (ARM-образ)
+### Direct launch (ARM image)
 
 ```bash
 qemu-system-arm -M virt -m 256M -nographic -no-reboot -serial mon:stdio \
@@ -306,28 +309,29 @@ qemu-system-arm -M virt -m 256M -nographic -no-reboot -serial mon:stdio \
   -append "console=ttyAMA0 rdinit=/bin/sh"
 ```
 
-Типовые машины: `virt` (general ARM/ARM64), `vexpress-a9` (много старых
-ARM-прошивок), `mps2-*` (Cortex-M). Выбор — по SoC прошивки; `-no-reboot`
-заставляет QEMU выйти при перезагрузке гостя (удобно для `poweroff -f`).
+Typical machines: `virt` (general ARM/ARM64), `vexpress-a9` (many older
+ARM firmware images), `mps2-*` (Cortex-M). Choose by the firmware's SoC;
+`-no-reboot` makes QEMU exit when the guest reboots (convenient for
+`poweroff -f`).
 
-### Обёртка fw_console.py (harness)
+### fw_console.py wrapper (harness)
 
 ```python
 #!/usr/bin/env python3
-# fw_console.py — сценарий осмотра прошивки в qemu-system через pexpect.
-# Запуск: timeout 300 python3 fw_console.py   (лог — fw_console.log)
+# fw_console.py — a firmware inspection scenario in qemu-system via pexpect.
+# Run: timeout 300 python3 fw_console.py   (log — fw_console.log)
 import pexpect
 
 QEMU = ["qemu-system-arm", "-M", "virt", "-m", "256M", "-nographic",
         "-no-reboot", "-serial", "mon:stdio", "-kernel", "zImage",
         "-initrd", "rootfs.cpio",
         "-append", "console=ttyAMA0 rdinit=/bin/sh"]
-SCRIPT = ["cat /etc/shadow", "ls /etc/init.d", "ps"]   # сценарий осмотра
+SCRIPT = ["cat /etc/shadow", "ls /etc/init.d", "ps"]   # inspection scenario
 
 p = pexpect.spawn(QEMU[0], QEMU[1:], timeout=90, encoding="utf-8",
                   codec_errors="replace")
-p.logfile_read = open("fw_console.log", "w")           # весь вывод консоли
-p.expect(["# ", "$ ", "login:"])                       # ждём приглашение
+p.logfile_read = open("fw_console.log", "w")           # full console output
+p.expect(["# ", "$ ", "login:"])                       # wait for the prompt
 for cmd in SCRIPT:
     p.sendline(cmd)
     p.expect_exact(["# ", "$ "], timeout=20)
@@ -337,30 +341,32 @@ p.close()
 print("Done. Log: fw_console.log")
 ```
 
-### Паттерны
+### Patterns
 
-- **U-Boot:** лови приглашение до autoboot: `p.expect("Hit any key")`,
-  `p.sendline("")`, далее `printenv` — конфиг загрузки часто важнее ядра.
-- **Сеть внутри:** `-netdev user,id=n0 -device virtio-net-device,netdev=n0`;
-  проброс наружу — `hostfwd=tcp::10022-:22`, перехват — tshark на хосте.
-- **rootfs из прошивки:** извлечь (binwalk/unblob — см. `triage.md`), собрать
+- **U-Boot:** catch the prompt before autoboot: `p.expect("Hit any key")`,
+  `p.sendline("")`, then `printenv` — the boot config is often more
+  important than the kernel.
+- **Networking inside:** `-netdev user,id=n0 -device virtio-net-device,netdev=n0`;
+  forwarding to the outside — `hostfwd=tcp::10022-:22`, interception —
+  tshark on the host.
+- **rootfs from firmware:** extract (binwalk/unblob — see `triage.md`), build
   `find . | cpio -o -H newc | gzip > rootfs.cpio.gz`.
-- **Не взлетает на нестандартном SoC** → Qiling/Unicorn точечно, on-device,
-  или firmadyne для роутеров (полная эмуляция, тяжёлый сетап).
+- **Does not boot on a non-standard SoC** → Qiling/Unicorn for targeted
+  snippets, on-device, or firmadyne for routers (full emulation, heavy setup).
 
-### Ограничения
+### Limitations
 
-| Проблема | Причина | Обход |
+| Problem | Cause | Workaround |
 |----------|---------|-------|
-| Ядро не грузится | не та машина/DTB | подбор `-M`, свой DTB через `-dtb` |
-| Нет вывода на консоль | не тот `console=` | перебор ttyAMA0/ttyS0/earlycon в `-append` |
-| Виснет на старте | ждёт железо (NAND/Watchdog) | `rdinit=/bin/sh`, патч init, вырезание драйверов |
-| pexpect timeout | медленная эмуляция | поднять timeout, смотреть fw_console.log |
+| Kernel does not boot | wrong machine/DTB | pick `-M`, supply your own DTB via `-dtb` |
+| No console output | wrong `console=` | try ttyAMA0/ttyS0/earlycon in `-append` |
+| Hangs at startup | waits for hardware (NAND/Watchdog) | `rdinit=/bin/sh`, patch init, cut out the drivers |
+| pexpect timeout | slow emulation | raise the timeout, check fw_console.log |
 
-## Конфигурация песочницы
+## Sandbox configuration
 
 ```bash
-# Минимальная песочница (nsjail)
+# Minimal sandbox (nsjail)
 nsjail \
   --mode o --chroot /sysroot \
   --user 65534 --group 65534 \
@@ -368,23 +374,23 @@ nsjail \
   --rlimit_as 512 --time_limit 60 \
   -- /binary
 
-# Альтернатива без nsjail — bubblewrap (хедлесс, без конфигов)
+# Alternative without nsjail — bubblewrap (headless, no config files)
 bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
   --unshare-net -- timeout 60 qemu-arm -L /sysroot -strace ./binary
 
-# Лимит по времени всегда:
+# Time limit always:
 timeout 60 qemu-arm -L /sysroot -strace ./binary
 ```
 
-### Сетевая песочница: netns + INetSim + tshark
+### Network sandbox: netns + INetSim + tshark
 
-Наблюдение сетевого поведения без реальной сети: бинарник работает в
-изолированном namespace, INetSim отвечает вместо любых сервисов, tshark
-пишет дамп на хосте. Все `ip`-команды требуют sudo — формируй блок для
-пользователя целиком. Установка — `tool-setup.md` → «Хедлесс-расширения».
+Observing network behavior without a real network: the binary runs in an
+isolated namespace, INetSim answers in place of any services, tshark writes
+a dump on the host. All `ip` commands require sudo — compose the whole block
+for the user. Installation — `tool-setup.md` → "Headless extensions".
 
 ```bash
-# 1. Разовая настройка netns + veth
+# 1. One-time netns + veth setup
 sudo ip netns add rebox
 sudo ip link add veth0 type veth peer name veth1
 sudo ip link set veth1 netns rebox
@@ -394,68 +400,68 @@ sudo ip netns exec rebox ip link set veth1 up
 sudo ip netns exec rebox ip link set lo up
 sudo ip netns exec rebox ip route add default via 10.99.0.1
 
-# 2. DNS внутри namespace → INetSim (iproute2 подхватывает /etc/netns/<name>/)
+# 2. DNS inside the namespace → INetSim (iproute2 picks up /etc/netns/<name>/)
 sudo mkdir -p /etc/netns/rebox
 echo "nameserver 10.99.0.2" | sudo tee /etc/netns/rebox/resolv.conf
 
-# 3. INetSim внутри namespace (отвечает на DNS/HTTP/любые порты)
+# 3. INetSim inside the namespace (answers DNS/HTTP/any ports)
 sudo systemctl stop inetsim 2>/dev/null || true
 sudo ip netns exec rebox inetsim &
 
-# 4. Перехват на хосте
+# 4. Capture on the host
 sudo tshark -i veth0 -w net.pcap -a duration:120 &
 
-# 5. Запуск бинарника в изолированной сети
+# 5. Run the binary in the isolated network
 sudo ip netns exec rebox timeout 60 qemu-arm -L /usr/arm-linux-gnueabihf ./binary
 
-# 6. Разбор: имена/адреса, к которым стучался
+# 6. Analysis: the names/addresses it contacted
 tshark -r net.pcap -T fields -e ip.dst -e dns.qry.name | sort -u
 ```
 
-Логи INetSim: `/var/lib/inetsim/log/service.log`. Нужен настоящий интернет
-(NAT; только после HITL-одобрения):
+INetSim logs: `/var/lib/inetsim/log/service.log`. If real internet access is
+needed (NAT; only after HITL approval):
 `sudo iptables -t nat -A POSTROUTING -s 10.99.0.0/24 -o <uplink> -j MASQUERADE`.
 
-## Anti-analysis: детекция и обход
+## Anti-analysis: detection and bypass
 
-### Статическая проверка (до запуска)
+### Static check (before running)
 
 ```bash
 strings -a binary | grep -Ei 'ptrace|anti|debugger|seccomp|LD_PRELOAD|/proc/self'
 r2 -q -c 'iij' binary | jq '.[].name' | grep -Ei 'ptrace|prctl|seccomp'
 ```
 
-Индикаторы: `ptrace(PTRACE_TRACEME)`, `prctl(PR_SET_DUMPABLE, 0)`, seccomp,
-проверки `/proc/self/status` (TracerPid).
+Indicators: `ptrace(PTRACE_TRACEME)`, `prctl(PR_SET_DUMPABLE, 0)`, seccomp,
+`/proc/self/status` checks (TracerPid).
 
-### Обход
+### Bypass
 
-| Паттерн | Детект | Обход |
+| Pattern | Detection | Bypass |
 |---------|--------|-------|
-| `ptrace(TRACEME)` | EPERM при аттаче отладчика | NOP-патч вызова, QEMU |
-| `/proc/self/status` | чтение TracerPid | QEMU (нет эмуляции /proc) |
-| Timing checks | `gettimeofday`/`rdtsc` | single-step GDB, патч |
-| Self-checksum | чтение своего кода | посчитать ожидаемую сумму, патчить |
+| `ptrace(TRACEME)` | EPERM when attaching a debugger | NOP-patch the call, QEMU |
+| `/proc/self/status` | reading TracerPid | QEMU (no /proc emulation) |
+| Timing checks | `gettimeofday`/`rdtsc` | GDB single-step, patching |
+| Self-checksum | reading its own code | compute the expected sum, patch |
 
-При обнаружении anti-analysis: предпочитай QEMU-strace вместо GDB (меньше
-векторов детекта) или патчи проверки в r2 до запуска.
+When anti-analysis is detected: prefer QEMU-strace over GDB (fewer detection
+vectors) or patch the checks in r2 before running.
 
-## Восстановление после ошибок
+## Error recovery
 
-| Ошибка | Причина | Решение |
+| Error | Cause | Solution |
 |--------|---------|---------|
-| `Unsupported syscall` | ограничение QEMU | Qiling или on-device |
-| `Invalid ELF image` | не тот arch/sysroot | сверь `file` |
-| `Segfault at 0x0` | нет библиотеки | проверь аналог `ldd` |
-| QEMU висит | блокировка на I/O | добавь `timeout`, смотри strace |
-| Anti-debugging | код детекта | Frida stalker, QEMU |
-| `exec format error` в Docker | binfmt не зарегистрирован | `tonistiigi/binfmt --install arm` |
-| `ld-linux.so.3 not found` | несовпадение путей линкера | симлинк в контейнере |
-| `libXXX.so not found` | нет зависимости | `apt install` в контейнере |
-| Пустой маунт в Docker | Colima /tmp | путь из `~/` |
-| `ptrace: Operation not permitted` | strace в QEMU | `LD_DEBUG` |
+| `Unsupported syscall` | QEMU limitation | Qiling or on-device |
+| `Invalid ELF image` | wrong arch/sysroot | verify with `file` |
+| `Segfault at 0x0` | missing library | check the `ldd` equivalent |
+| QEMU hangs | blocked on I/O | add `timeout`, inspect the strace |
+| Anti-debugging | detection code | Frida stalker, QEMU |
+| `exec format error` in Docker | binfmt not registered | `tonistiigi/binfmt --install arm` |
+| `ld-linux.so.3 not found` | linker path mismatch | symlink in the container |
+| `libXXX.so not found` | missing dependency | `apt install` in the container |
+| Empty mount in Docker | Colima /tmp | a path under `~/` |
+| `ptrace: Operation not permitted` | strace under QEMU | `LD_DEBUG` |
 
-## Формат выхода
+## Output format
 
 ```json
 {
@@ -484,7 +490,7 @@ r2 -q -c 'iij' binary | jq '.[].name' | grep -Ei 'ptrace|prctl|seccomp'
 }
 ```
 
-## Запись в журнал сессии
+## Session journal entry
 
 ```
 [BINARY-RE:dynamic] {filename} (sha256: {hash})
@@ -506,7 +512,7 @@ QUESTION: {runtime-discovered unknown}
 RESOLVED: {question} → {runtime evidence}
 ```
 
-### Пример записи
+### Example entry
 
 ```
 [BINARY-RE:dynamic] thermostat_daemon (sha256: a1b2c3d4...)
@@ -526,8 +532,8 @@ HYPOTHESIS UPDATE: Telemetry client confirmed - reads config, attempts HTTPS eve
 RESOLVED: "Does it actually phone home?" → Yes, connect() to 93.184.216.34:443 observed
 ```
 
-## Следующая фаза
+## Next phase
 
-→ `synthesis.md` для сборки отчёта
-→ дополнительная статика, если динамика нашла новые функции
-→ повтор с другими входными данными, если поведение варьируется
+→ `synthesis.md` to assemble the report
+→ additional static analysis if the dynamic run found new functions
+→ repeat with other inputs if the behavior varies

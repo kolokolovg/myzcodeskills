@@ -1,109 +1,110 @@
-# Фазы 2–3: Статический анализ
+# Phases 2–3: Static analysis
 
-Понять структуру и логику бинарника без исполнения: замапить функции,
-проследить потоки данных, декомпилировать критичный код.
+Understand the structure and logic of the binary without executing it: map
+the functions, trace data flows, decompile the critical code.
 
-Двухступенчатый подход:
+Two-stage approach:
 
-- **Стадия 1 (лёгкая):** перечисление функций, строки, импорты — быстро, широкий охват
-- **Стадия 2 (глубокая):** точечная декомпиляция, CFG — медленно, сфокусировано
+- **Stage 1 (light):** enumerate functions, strings, imports — fast, broad coverage
+- **Stage 2 (deep):** targeted decompilation, CFG — slow, focused
 
-## Стадия 1: лёгкий анализ (radare2)
+## Stage 1: light analysis (radare2)
 
-### Выбор глубины анализа
+### Choosing the analysis depth
 
-| Размер бинарника | Команда | Компромисс |
+| Binary size | Command | Trade-off |
 |------------------|---------|------------|
-| < 500KB | `aaa` | полный анализ, может быть медленным |
-| 500KB – 5MB | `aa; aac` | функции + все call targets |
-| > 5MB | `aa` + точечный `af @addr` | быстро, ручной контроль глубины |
+| < 500KB | `aaa` | full analysis, can be slow |
+| 500KB – 5MB | `aa; aac` | functions + all call targets |
+| > 5MB | `aa` + targeted `af @addr` | fast, manual depth control |
 
-### Настройка сессии
+### Session setup
 
 ```bash
 r2 -q0 -e scr.color=false -e anal.timeout=120 -e anal.maxsize=67108864 binary
 
-# Внутри r2 (выбери по размеру):
-aa       # базовый анализ
-aac      # + анализ всех call targets (рекомендуется для большинства)
+# Inside r2 (choose by size):
+aa       # basic analysis
+aac      # + analysis of all call targets (recommended for most)
 ```
 
-Критичные настройки: `anal.timeout=120` (не даст анализу убежать), `anal.maxsize=67108864`
-(максимум размера функции 64MB), `scr.color=false` (чистый вывод для парсинга).
+Critical settings: `anal.timeout=120` (keeps the analysis from running away),
+`anal.maxsize=67108864` (64MB maximum function size), `scr.color=false` (clean
+output for parsing).
 
-### Если axtj пустой для известных импортов
+### If axtj is empty for known imports
 
-Импорт может вызываться косвенно или анализ был мелким:
+The import may be called indirectly, or the analysis was too shallow:
 
 ```bash
-aac                        # глубже
-af @0x8048abc              # вручную создать функцию у call target
-axtj @sym.imp.connect      # поиск ссылок на адрес импорта
+aac                        # deeper
+af @0x8048abc              # manually create a function at the call target
+axtj @sym.imp.connect      # find references to the import address
 ```
 
-### Перечисление функций
+### Enumerating functions
 
 ```bash
-aflj            # все функции JSON
-aflj~main       # фильтр по имени: ~main, ~init, ~network, ~send, ~recv
-afl~?           # количество
+aflj            # all functions as JSON
+aflj~main       # filter by name: ~main, ~init, ~network, ~send, ~recv
+afl~?           # count
 ```
 
-### Кросс-ссылки (xrefs)
+### Cross-references (xrefs)
 
 ```bash
-axtj @sym.imp.connect   # кто вызывает эту функцию?
-axfj @sym.main          # что вызывает эта функция?
-axtj @0x12345           # ссылки на данные по адресу
+axtj @sym.imp.connect   # who calls this function?
+axfj @sym.main          # what does this function call?
+axtj @0x12345           # references to the data at the address
 ```
 
-### Корреляция строк и функций
+### Correlating strings and functions
 
 ```bash
-izj~api.vendor.com   # найди строку, запомни vaddr
-afi @0xVADDR         # какая функция содержит этот адрес
+izj~api.vendor.com   # find the string, note the vaddr
+afi @0xVADDR         # which function contains this address
 
-"/j api"             # поиск по бинарнику
-axtj @@hit*          # xrefs на все хиты
+"/j api"             # search the binary
+axtj @@hit*          # xrefs to all hits
 ```
 
-### Импорты/экспорты/символы
+### Imports/exports/symbols
 
 ```bash
-iij    # импорты с адресами
-iEj    # экспорты
-isj    # символы (если не stripped)
+iij    # imports with addresses
+iEj    # exports
+isj    # symbols (if not stripped)
 ```
 
-### Быстрая дизассембликация
+### Quick disassembly
 
 ```bash
-pdfj @sym.main    # дизассемблик функции JSON
-pdj 20 @0x8400    # N инструкций с адреса
-afi @sym.main     # сводка по функции
+pdfj @sym.main    # function disassembly as JSON
+pdj 20 @0x8400    # N instructions from the address
+afi @sym.main     # function summary
 ```
 
-## Стадия 2: глубокий анализ
+## Stage 2: deep analysis
 
-### Проверка r2ghidra (до попыток декомпиляции)
+### Checking r2ghidra (before decompilation attempts)
 
 ```bash
 r2 -qc 'pdg?' - 2>/dev/null | grep -q Usage && echo "r2ghidra OK" || echo "SKIP: r2ghidra not installed"
-# если нет: r2pm -ci r2ghidra
+# if missing: r2pm -ci r2ghidra
 ```
 
-Нет r2ghidra → опирайся на дизассемблик (`pdf`) и xrefs (`axt/axf`).
+No r2ghidra → rely on disassembly (`pdf`) and xrefs (`axt/axf`).
 
-### Точечная декомпиляция (r2ghidra)
+### Targeted decompilation (r2ghidra)
 
 ```bash
-pdgj @sym.target_function   # pseudo-C как JSON
+pdgj @sym.target_function   # pseudo-C as JSON
 pdgj @sym.main
 ```
 
-### Ghidra headless (крупные бинарники)
+### Ghidra headless (large binaries)
 
-Когда r2ghidra не справляется со сложной функцией — см. `ghidra-headless.md`:
+When r2ghidra fails on a complex function — see `ghidra-headless.md`:
 
 ```bash
 analyzeHeadless /tmp/ghidra_proj proj \
@@ -114,25 +115,25 @@ analyzeHeadless /tmp/ghidra_proj proj \
   -deleteProject
 ```
 
-### Анализ control flow
+### Control flow analysis
 
 ```bash
-afbj @sym.main            # базовые блоки функции
+afbj @sym.main            # basic blocks of the function
 agCd @sym.main > callgraph.dot   # call graph (dot)
 agfd @sym.main > cfg.dot         # control flow graph (dot)
 ```
 
-### Восстановление структур данных
+### Recovering data structures
 
 ```bash
-afvj @sym.main   # локальные переменные
-afvd @sym.main   # layout стекового фрейма
-adrj             # ссылки на глобальные данные
+afvj @sym.main   # local variables
+afvd @sym.main   # stack frame layout
+adrj             # references to global data
 ```
 
-## Паттерны анализа
+## Analysis patterns
 
-### Паттерн: трассировка сетевых функций
+### Pattern: tracing network functions
 
 ```bash
 axtj @sym.imp.socket
@@ -142,13 +143,13 @@ axtj @sym.imp.recv
 axtj @sym.imp.SSL_read
 axtj @sym.imp.SSL_write
 
-# Цепочка вызовов
+# Call chain
 for func in $(aflj | jq -r '.[].name'); do
   axfj @$func | grep -q "socket\|connect" && echo $func
 done
 ```
 
-### Паттерн: анализ конфиг-файлов
+### Pattern: config file analysis
 
 ```bash
 axtj @sym.imp.open
@@ -159,35 +160,35 @@ axtj @sym.imp.fopen
 "/j .json"
 ```
 
-### Паттерн: идентификация криптографии
+### Pattern: identifying cryptography
 
 ```bash
 axtj @sym.imp.EVP_EncryptInit
 axtj @sym.imp.AES_encrypt
 axtj @sym.imp.SHA256
 
-# Хардкод-ключи: строки длиной 16/32 рядом с крипто-вызовами
+# Hardcoded keys: strings of length 16/32 near crypto calls
 izj | jq '.strings[] | select(.length == 16 or .length == 32)'
 ```
 
-## Справочник r2 JSON-команд
+## r2 JSON command reference
 
-| Команда | Вывод | Зачем |
+| Command | Output | Why |
 |---------|-------|-------|
-| `aflj` | список функций | карта кода |
-| `axtj @addr` | xrefs К адресу | кто это использует? |
-| `axfj @addr` | xrefs ОТ адреса | что это вызывает? |
-| `pdfj @addr` | дизассемблик | понять инструкции |
-| `pdgj @addr` | декомпиляция | pseudo-C |
-| `afbj @addr` | базовые блоки | control flow |
-| `izj` | строки | конфиги, URL |
-| `iij` | импорты | внешние зависимости |
-| `iEj` | экспорты | публичный интерфейс |
-| `afvj @addr` | переменные | анализ стека |
+| `aflj` | function list | code map |
+| `axtj @addr` | xrefs TO the address | who uses this? |
+| `axfj @addr` | xrefs FROM the address | what does this call? |
+| `pdfj @addr` | disassembly | understand the instructions |
+| `pdgj @addr` | decompilation | pseudo-C |
+| `afbj @addr` | basic blocks | control flow |
+| `izj` | strings | configs, URLs |
+| `iij` | imports | external dependencies |
+| `iEj` | exports | public interface |
+| `afvj @addr` | variables | stack analysis |
 
-Полный справочник — `r2-commands.md`.
+Full reference — `r2-commands.md`.
 
-## Формат выхода
+## Output format
 
 ```json
 {
@@ -216,7 +217,7 @@ izj | jq '.strings[] | select(.length == 16 or .length == 32)'
 }
 ```
 
-## Запись в журнал сессии
+## Session journal entry
 
 ```
 [BINARY-RE:static] {filename} (sha256: {hash})
@@ -240,7 +241,7 @@ QUESTION: {discovered unknown}
 RESOLVED: {question} → {answer}
 ```
 
-### Пример записи
+### Example entry
 
 ```
 [BINARY-RE:static] thermostat_daemon (sha256: a1b2c3d4...)
@@ -263,14 +264,14 @@ QUESTION: Is there any authentication/API key?
 RESOLVED: "What endpoint?" → api.thermco.com/telemetry via HTTPS
 ```
 
-## Точки принятия решений
+## Decision points
 
-1. Критичные функции идентифицированы? → готово к динамической проверке
-2. Поведение неясно? → динамика для runtime-наблюдения
-3. Найдена криптография? → задокументируй работу с ключами
-4. Anti-analysis паттерны? → рассмотреть эмуляцию сниппетов (Unicorn)
+1. Critical functions identified? → ready for dynamic verification
+2. Behavior unclear? → dynamic analysis for runtime observation
+3. Cryptography found? → document the key handling
+4. Anti-analysis patterns? → consider snippet emulation (Unicorn)
 
-## Следующая фаза
+## Next phase
 
-→ `dynamic-analysis.md` для проверки гипотез runtime-наблюдением
-→ `synthesis.md`, если понимания уже достаточно
+→ `dynamic-analysis.md` to verify the hypotheses by runtime observation
+→ `synthesis.md` if the understanding is already sufficient
