@@ -216,11 +216,12 @@ ZCode перечитывает файлы агентов в начале каж�
 
 ## Лицензия
 
-MIT, текст — в `LICENSE`. Две папки — адаптация чужих работ, их уведомления
-собраны в `THIRD-PARTY-NOTICES.md`:
+MIT, текст — в `LICENSE`. Одна папка — адаптация чужой работы, её уведомление
+собрано в `THIRD-PARTY-NOTICES.md`:
 
 - `binary-re-base` — адаптация скилла binary-re от 2389 Research, Inc. (MIT).
   Копия уведомления лежит в `binary-re-base/LICENSE` и переносится вместе со
   скиллом.
-- `gitverse-cicd-workflows` — адаптация скилла из каталога GitVerse; лицензия
-  каталога не заявлена.
+
+Скилл `gitverse-cicd-workflows` написан по официальной документации GitVerse
+CI/CD (<https://gitverse.ru/docs/cicd>) и чужих текстов не адаптирует.

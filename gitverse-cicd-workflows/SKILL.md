@@ -1,460 +1,348 @@
 ---
 name: gitverse-cicd-workflows
-description: GitVerse CI/CD workflow YAML (.gitverse/workflows/*.yaml): creating, reviewing, improving, and debugging pipelines. Triggers, jobs, needs, matrix, artifacts, cache, Docker/Kaniko, cloud (ubuntu-latest) and self-hosted/organization runners (act_runner), secrets and variables, reusable workflows, composite actions, GitVerse Pages, releases and packages (create-release, delete-old-packages), status badges, deploy (Cloud.ru, Kubernetes), platform limits, migration from GitHub Actions / GitLab CI / Jenkins, differences from GitHub Actions. Use when mentioning: GitVerse CI/CD, GitVerse workflow, .gitverse/workflows, "set up CI in GitVerse", "a pipeline in GitVerse", "move GitHub Actions/GitLab CI/Jenkins to GitVerse", "a build/job failed in GitVerse", GitVerse Pages, runner/act_runner, secrets in CI, Kaniko, release from CI, status badge.
+description: "GitVerse CI/CD pipelines — the YAML files under .gitverse/workflows/: writing a new workflow, reviewing or fixing one, migrating from GitHub Actions, GitLab CI or Jenkins, and diagnosing a failed or stuck run. Covers triggers, jobs and steps, expressions and contexts, runners (cloud ubuntu-latest, self-hosted and organization act_runner), artifacts, cache, secrets and variables, matrix builds, reusable workflows and composite actions, image builds with Kaniko, platform limits, deploy, Pages, releases and packages. Use when the user mentions: GitVerse CI/CD, GitVerse workflow, .gitverse/workflows, setting up CI in GitVerse, a pipeline in GitVerse, a failed or pending job on GitVerse, moving GitHub Actions, GitLab CI or Jenkins to GitVerse, act_runner or GitVerse runners, secrets in CI, Kaniko, GitVerse Pages, a release from a workflow, status badge."
 ---
 
-# Purpose
+# GitVerse CI/CD workflows
 
-Help an agent create, review, and improve GitVerse CI/CD workflows for `.gitverse/workflows/*.yaml`. Prefer repository-specific commands and established GitVerse workflow patterns over generic guesses. Treat GitVerse as GitHub-Actions-like but not identical: apply GitVerse-specific paths, contexts, runner constraints, triggers, secrets, variables, and limits whenever they differ.
+GitVerse CI/CD runs YAML files kept in `.gitverse/workflows/` of a repository.
+The format follows GitHub Actions closely, so a workflow brought over from
+GitHub usually runs after small edits. The two platforms are still not the
+same: the directory, the name of the main context, the runners, several
+triggers and every limit differ. This skill exists to apply those differences
+instead of assuming GitHub behaviour.
 
-# Working in ZCode
+Everything here comes from the official documentation at
+<https://gitverse.ru/docs/cicd>, read on 2026-11-29. Where its pages contradict
+each other, the text says so rather than picking a side silently.
 
-Repository discovery and validation use the standard ZCode tools:
+## How to work in ZCode
 
-- Inspect the repo with Glob/Grep/Read directly (checklist below). Use `git remote -v` via Bash to confirm the repository is actually hosted on GitVerse and to extract `owner/repo` — the platform rules below apply only to GitVerse-hosted repos.
-- Validate YAML before finalizing: run `python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" <file>` via Bash (or `yamllint` if available).
-- If `mcp__gitverse__*` tools are connected, use them instead of guessing platform state:
-  - `mcp__gitverse__actions_list` / `mcp__gitverse__actions_get` — verify that a pushed workflow actually started, check job status, confirm a migration didn't break existing runs.
-  - `mcp__gitverse__trigger_workflow_dispatch` — run a `workflow_dispatch` workflow to validate it.
-  - `mcp__gitverse__get_job_failure_context` / `mcp__gitverse__get_job_logs` — diagnose a failed job when the user asks why a build broke.
-  - `mcp__gitverse__get_repository_content` / `get_repository_tree` — read the repo state on GitVerse when the local checkout is stale or the workflow lives only on the remote.
-- Pushing a workflow commit and triggering a dispatch are outward-facing actions: confirm with the user first unless they explicitly asked for the push/run. Never add deployment, publishing, or destructive steps on your own initiative (see rule 7 below).
+- Look at the repository before writing anything: the build system, the test
+  and build scripts, the Docker and deploy files, the workflows that already
+  exist, the `secrets.*` and `vars.*` names they reference.
+- Confirm the host with `git remote -v`. The rules below hold for repositories
+  hosted on GitVerse; `owner/repo` from the remote is what the API-oriented
+  tools expect.
+- Check that the file parses before handing it over:
 
-# Reference files — read on demand
+  ```bash
+  python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" .gitverse/workflows/<name>.yaml
+  ```
 
-- **Runners / act_runner setup / labels / config / diagnosis** → read `references/runners.md` before advising on self-hosted or organization runners, custom labels, `img-*` container labels, runner config, or "job stuck in pending / cancelled".
-- **Full trigger table, workflow/job/step syntax, contexts and expressions, matrix rules** → read `references/triggers-syntax.md` when a workflow needs unusual triggers (`create`, `delete`, `fork`, `release`, `pull_request` types), expressions, step outputs, or complex matrices.
-- **Migration (GitHub/GitLab/Jenkins), deploy (Cloud.ru, Kubernetes), GitVerse Pages, releases/packages, badges, notifications** → read `references/migration-deploy.md` for those tasks.
+- When `mcp__gitverse__*` tools are connected, read the platform instead of
+  guessing:
+  - `mcp__gitverse__actions_list`, `mcp__gitverse__actions_get` — did the
+    pushed workflow start, and how are its jobs doing;
+  - `mcp__gitverse__get_job_logs`, `mcp__gitverse__get_job_failure_context` —
+    why a job failed;
+  - `mcp__gitverse__get_workflow_dispatch_inputs`,
+    `mcp__gitverse__trigger_workflow_dispatch` — start a manual workflow to
+    try it out;
+  - `mcp__gitverse__get_repository_tree`,
+    `mcp__gitverse__get_repository_content` — the remote state when the local
+    checkout is behind or the file lives only on the server.
+- Pushing a commit that adds or changes a workflow, and starting a manual run,
+  act on the outside world: do either only when the user asked for it. Never
+  add deploy, publish or cleanup steps on your own initiative.
 
-# When generating a workflow
+## What has to be true before a workflow runs
 
-1. Inspect the repository before writing YAML. Identify the stack, package manager, test/build scripts, Docker/deploy files, existing `.gitverse/workflows/`, and required `secrets.*` or `vars.*`.
-2. Generate workflows under `.gitverse/workflows/<name>.yaml`. GitVerse also processes `.yaml` files in `.github/workflows/` (and repo settings define the priority between the two directories), but new GitVerse workflows go in `.gitverse/workflows/` unless the user explicitly asks otherwise.
-3. CI/CD must be enabled for the repository (Settings → Repository → CI/CD toggle). Mirror (imported) repositories do not support CI/CD at all — if `git remote -v` or repo settings show a mirror, tell the user instead of debugging workflows.
-4. Use the basic shape: `name`, optional `run-name`, `on`, `jobs`, each job's `runs-on`, and `steps`.
-5. Add `actions/checkout` before any step that reads repository files.
-6. Prefer existing repo scripts such as `npm test`, `npm run build`, `pytest`, `mvn verify`, `go test ./...`, `docker build` targets, Makefile targets, or deploy scripts. Do not invent commands when scripts already exist.
-7. Keep workflows explicit and readable: clear workflow names, job IDs, step names, `needs` for ordering, sparse comments only for non-obvious GitVerse/platform decisions.
-8. Do not add deployment, publishing, destructive cleanup, or production changes unless the user requested them or the repository already clearly supports them.
-9. Pin action versions where practical. Current versions used across GitVerse docs: `actions/checkout@v5` (v4 also still shown in many examples), `actions/setup-node@v4`, `actions/setup-python@v6`, `actions/setup-java@v4`, `actions/setup-go@v4`, `actions/setup-dotnet@v4`, `ruby/setup-ruby@v1`, `shivammathur/setup-php@v2`, `actions/upload-artifact@v4`, `actions/download-artifact@v4`, `actions/cache@v3`, `docker/login-action@v3`, `rtCamp/action-slack-notify@v2`. GitVerse-specific actions: `actions/create-release@v1`, `actions/delete-old-packages@v1`, `actions/upload-link@v1`, `actions/evo-container-app-action@v1`, `actions/upload-pages-artifact`, `actions/deploy-pages`. Pinning by commit SHA is the most reproducible option and is what docs recommend.
-10. Prefer `${{ gitverse.* }}` contexts, `${{ inputs.* }}` for workflow inputs, and `$GITVERSE_OUTPUT` for step outputs (details in `references/triggers-syntax.md`).
-11. If an exact GitVerse context field, action behavior, or platform feature is uncertain, state the assumption and require validation rather than silently relying on it.
+- CI/CD is switched on for the repository: Settings → Repository → the CI/CD
+  toggle. The same form asks which directory wins when both exist.
+- The runner picks up `.yaml` files from `.gitverse/workflows/` and also from
+  `.github/workflows/`. A new GitVerse workflow goes into
+  `.gitverse/workflows/` unless the user wants otherwise.
+- A repository imported as a mirror has no CI/CD at all — no workflows, no
+  runners. Say so instead of debugging one.
+- The Run button of a manual (`workflow_dispatch`) workflow appears only when
+  the file is on the main branch.
+- Every job starts in a fresh environment: check the repository out with
+  `actions/checkout` before a step reads its files.
 
-# Repository discovery checklist
-
-Check, as relevant:
-
-- Package files: `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `pyproject.toml`, `requirements.txt`, `poetry.lock`, `pom.xml`, `build.gradle`, `gradle.lockfile`, `go.mod`, `.csproj`, `composer.json`, `Gemfile`, `Cargo.toml`.
-- Test commands: package scripts, Makefile targets, framework CLIs, existing CI docs.
-- Build commands: package scripts, compiler/build tool settings, output directories.
-- Docker files: `Dockerfile`, `*.Dockerfile`, `.dockerignore`, image names/tags, registry docs.
-- Deployment files: Kubernetes manifests, Helm charts, Terraform, Ansible, SSH scripts, cloud CLI configs, Pages/static output directories.
-- Existing scripts: `scripts/`, `bin/`, `Makefile`, `Taskfile.yml`, `justfile`, deploy scripts.
-- Existing workflows: `.gitverse/workflows/`, `.github/workflows/` as migration/context input.
-- Secrets/variables: grep docs/scripts/workflows for `secrets.`, `vars.`, token names, registry credentials, kubeconfig, SSH, cloud credentials.
-
-# GitVerse workflow syntax quick reference
-
-Minimal shape:
+## Shape of a workflow
 
 ```yaml
-name: CI
-run-name: CI for ${{ gitverse.ref_name }} by @${{ gitverse.actor }}
-
+name: Catalog service CI            # shown in the CI/CD tab, used to filter runs
+run-name: Verify ${{ gitverse.ref_name }} by @${{ gitverse.actor }}
 on:
   push:
-    branches: [master, main]
+    branches: [main]
   pull_request:
-    branches: [master, main]
-  workflow_dispatch:
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: echo "Hello, GitVerse"
-```
-
-Trigger selection (full table in `references/triggers-syntax.md`):
-
-- `workflow_dispatch`: manual runs (workflow file must exist on the default branch); `inputs` support `choice`, `number`, `boolean`, and string types.
-- `push` / `pull_request`: filters `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore`; `!` entries exclude; tag filters accept regex like `v[0-9]+.[0-9]+.[0-9]+`.
-- `pull_request` activity types supported: `opened`, `edited`, `closed`, `reopened`, `synchronize` only (no `assigned`, `labeled`, `ready_for_review`, etc.).
-- Also supported: `create`, `delete`, `fork`, `release` (`types: [published, edited]`).
-- NOT supported (breaks GitHub imports): `issues`, `issue_comment`, `watch`, `workflow_run`, `repository_dispatch`, `page_build`, `check_run`, `label`, `milestone`, `project*`, `public`, `status`, `gollum`, `registry_package`.
-- `schedule`: cron in UTC; minimum interval 15 minutes on cloud runners, 5 minutes on local/organization runners.
-- `workflow_call`: reusable workflows with `inputs`, `outputs`, `secrets`; callable across private repos of the same organization.
-
-Job design:
-
-- One job is fine for simple sequential CI. Multiple jobs with `needs` for build/test/deploy chains and cross-job artifacts.
-- `strategy.matrix` for language versions, runner labels, target environments (`include`, `exclude`, `fail-fast`, `max-parallel`); max 256 matrix jobs per workflow.
-- `if:` at job or step level; status functions `always()`, `failure()`, `success()`; prefer `${{ gitverse.* }}` expressions.
-- A job that calls a reusable workflow uses `uses:` (plus optional `with:`/`secrets:`) and has **no** `runs-on` and no `steps`.
-- Supported job fields: `name`, `needs`, `if`, `runs-on`, `environment`, `outputs`, `env`, `defaults.run.shell`/`working-directory`, `steps`, `timeout-minutes`, `strategy`, `continue-on-error`, `container` (`image`, `credentials`, `env`, `ports`, `volumes`, `options`), `uses`/`with`/`secrets` for workflow calls.
-
-Step outputs use `$GITVERSE_OUTPUT` (the GitVerse analogue of `GITHUB_OUTPUT`):
-
-```yaml
-- id: step1
-  run: echo "test=hello" >> "$GITVERSE_OUTPUT"
-# later: ${{ steps.step1.outputs.test }}
-```
-
-Contexts available: `gitverse` (preferred; `github` kept for compatibility), `env`, `job`, `jobs`, `runner`, `secrets`, `strategy`, `matrix`, `steps`, `inputs`, `vars`. Common fields: `gitverse.actor`, `gitverse.repository`, `gitverse.ref`, `gitverse.ref_name`, `gitverse.sha`, `gitverse.event_name`, `gitverse.event`, `gitverse.workspace`, `gitverse.head_ref`. Functions: `hashFiles(...)`, `toJSON(...)`/`toJson(...)`, `contains`, `startsWith`, `format`.
-
-# Actions: use composite, not Docker, on cloud runners
-
-- Actions with `runs.using: docker` are built once on global runners and **are not rebuilt** when their Dockerfile changes — a cached image keeps being used. On cloud runners use composite actions (`runs.using: composite`) instead; they run directly in the runner environment and pick up changes on `@ref` change.
-- A composite action published from a repository root must be a file named `actions.yaml`; local actions live under `./.gitverse/actions/<name>`.
-- Local self-hosted runners can force image rebuilds via `force_rebuild: true` in the runner config (slows every run).
-
-# Runner rules
-
-- Cloud runner label: `ubuntu-latest` — an ephemeral, isolated container (Ubuntu 24.04 based). No state persists between jobs, no access to private networks, no `docker.sock`, and per the official runner table **caching is not supported** (see caveat below).
-- Cloud job time limits: default `timeout-minutes` is 15, hard maximum is **30 minutes** (the job is then killed). Self-hosted default timeout is 3 hours and configurable. Split heavy pipelines across jobs/workflows or move them to self-hosted runners.
-- Cloud build minutes per month: 500 (private repos) / 1000 (public repos) per user or organization; verified organizations get 1000 / 2000. Check remaining time in Settings → Limits.
-- Docker build/push on cloud runners: use Kaniko (pattern below). Docker daemon, `docker compose`, private network access, special hardware, GPU, long jobs, and cache servers require `self-hosted`/organization runners (`runs-on: [self-hosted, linux, x64]`, or `img-ubuntu-latest` to run the job inside a container).
-- Runner registration and management use `act_runner` — see `references/runners.md` before walking a user through setup.
-
-Cache caveat: `actions/cache@v3` needs the runner-side cache service (`cache.enabled` in act_runner config). The docs' cloud-runner table says caching is unsupported on `ubuntu-latest`, yet a manual shows `actions/cache` on `ubuntu-latest` — treat cloud caching as unreliable, verify on first use, and prefer self-hosted runners when cache hit rate matters. Cache is an optimization only; use artifacts for required cross-job state.
-
-# Secrets and variables rules
-
-- Never hardcode tokens, passwords, SSH keys, kubeconfigs, registry credentials, or API keys.
-- Use `secrets.*` for confidential values and `vars.*` only for non-secret configuration. GitVerse masks secrets in logs; variables are not masked.
-- Never echo secrets. Avoid commands that print auth files, kubeconfigs, Docker configs, or cloud CLI profiles.
-- List all required secrets and vars in the final response after creating/modifying workflows.
-- Naming rules: Latin letters, digits, underscores; must start with a letter or underscore; unique within scope; case-insensitive; reserved prefixes `GITHUB_`, `GITLAB_`, `GITEA_`, `GITVERSE_` are forbidden.
-- Repository-level values take precedence over organization-level values when names conflict.
-- Reusable workflow calls can pass `secrets: inherit` to forward all caller secrets.
-- Organization runners get access to all repositories of the organization (including private ones, within one owner) — factor this into secret exposure decisions.
-
-# Artifacts and cache rules
-
-- Upload artifacts with `actions/upload-artifact@v4`; download with `actions/download-artifact@v4`.
-- Cross-job artifact use requires `needs` so download happens after upload.
-- Artifacts are for build outputs, reports, release bundles, and deploy inputs. Do not upload entire build directories unless necessary.
-- Artifact limits: 500 MB total per account across all repositories, 30-day retention. Use `retention-days` when shorter retention is enough. Large artifact downloads through the web UI cannot resume — use the public API link for big files.
-
-# Docker and Kaniko rules
-
-- On `ubuntu-latest`, prefer Kaniko over `docker build` because cloud runners do not expose `docker.sock`.
-- Use `docker build`, `docker push`, `docker compose`, and image scanning against local Docker only on `self-hosted` unless the repository validates a supported alternative.
-- Always check `Dockerfile` path, build context, image tag, registry URL, and credentials.
-- Keep registry username/password/token in `secrets.*`; registry host or image namespace may be `vars.*` if non-confidential.
-- Kaniko cloud pattern:
-
-```yaml
-jobs:
-  image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: Prepare Kaniko credentials
-        shell: bash
-        run: |
-          mkdir -p "${{ gitverse.workspace }}/.docker"
-          AUTH="$(echo -n "${{ secrets.REGISTRY_USER }}:${{ secrets.REGISTRY_PASSWORD }}" | base64 -w0)"
-          cat > "${{ gitverse.workspace }}/.docker/config.json" <<EOF
-          {"auths":{"${{ vars.REGISTRY_URL }}":{"auth":"${AUTH}"}}}
-          EOF
-          chmod 600 "${{ gitverse.workspace }}/.docker/config.json"
-      - name: Build and push image
-        uses: docker://gcr.io/kaniko-project/executor:v1.24.0
-        env:
-          DOCKER_CONFIG: ${{ gitverse.workspace }}/.docker
-        with:
-          args: >-
-            --context=dir://${{ gitverse.workspace }}
-            --dockerfile=Dockerfile
-            --destination=${{ vars.REGISTRY_URL }}/myapp:${{ gitverse.sha }}
-            --verbosity=info
-```
-
-# Common workflow patterns
-
-Minimal hello:
-
-```yaml
-name: Hello GitVerse
-on:
-  workflow_dispatch:
-jobs:
-  hello:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Hello, GitVerse"
-```
-
-Build and test chain:
-
-```yaml
-name: Build and Test
-on:
-  push:
-    branches: [master, main]
-  pull_request:
-    branches: [master, main]
-  workflow_dispatch:
+    branches: [main]
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:                             # for this job; a step may add its own
+      MAVEN_OPTS: -Dmaven.repo.local=.m2
     steps:
-      - uses: actions/checkout@v5
-      - run: npm ci
-      - run: npm run build --if-present
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-build
-          path: dist
-          retention-days: 7
-  test:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: npm ci
-      - run: npm test
+      - uses: actions/checkout@v4
+      - name: Verify
+        run: mvn -B verify
 ```
 
-Language CI snippets:
+| Level | Keys the documentation describes |
+|---|---|
+| file | `name`, `run-name`, `on`, `env`, `jobs` |
+| job | `name`, `needs`, `if`, `runs-on`, `environment`, `outputs`, `env`, `defaults.run` (`shell`, `working-directory`), `steps`, `timeout-minutes`, `strategy` (`matrix` with `include` and `exclude`, `fail-fast`, `max-parallel`), `continue-on-error`, `container` (`image`, `credentials`, `env`, `ports`, `volumes`, `options`), `uses`, `with`, `secrets` |
+| step | `id`, `if`, `name`, `uses`, `run`, `working-directory`, `with` (`args`, `entrypoint`), `env`, `continue-on-error`, `timeout-minutes` |
 
-```yaml
-# Node.js
-- uses: actions/setup-node@v4
-  with: { node-version: '20' }
-- run: npm ci
-- run: npm test
+- A job runs on one runner; jobs run in parallel unless `needs` orders them.
+  `if: ${{ always() }}` lets a dependent job run even after a failed
+  prerequisite.
+- A step is either `uses` (an action) or `run` (shell commands; `|` for several
+  lines).
+- `timeout-minutes` takes whole minutes only.
+- Pin actions to a major version. Versions the documentation itself uses:
+  `actions/checkout@v4` (most examples; `v5` in newer ones),
+  `actions/setup-node@v4`, `actions/setup-python@v4` and `v6`,
+  `actions/upload-artifact@v4`, `actions/download-artifact@v4`,
+  `actions/cache@v3`, `docker/login-action@v3`. A commit SHA is the most
+  reproducible reference and is what the docs show for releases.
 
-# Python
-- uses: actions/setup-python@v6
-  with: { python-version: '3.12' }
-- run: pip install -r requirements.txt
-- run: pytest -v
+## Triggers
 
-# Java/Maven
-- uses: actions/setup-java@v4
-  with:
-    distribution: temurin
-    java-version: '21'
-- run: mvn clean verify
-```
+`on:` accepts one event, a list, or a mapping with filters.
 
-Matrix testing:
+| Status | Events |
+|---|---|
+| supported | `create`, `delete`, `fork`, `push`, `release`, `schedule`, `workflow_call`, `workflow_dispatch` |
+| partly supported | `pull_request` — `opened`, `edited`, `closed`, `reopened`, `synchronize`; `pull_request_target` — the same plus `review_requested`, `review_request_removed`; `pull_request_review`, `pull_request_review_comment` — `reviewed` only |
+| not supported | `check_run`, `check_suite`, `commit_comment`, `content_reference`, `gollum`, `issue_comment`, `issues`, `label`, `milestone`, `org_block`, `organization`, `page_build`, `project`, `project_card`, `project_column`, `public`, `registry_package`, `repository_dispatch`, `repository_import`, `status`, `watch`, `workflow_run` |
 
-```yaml
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ['3.10', '3.11', '3.12']
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python-version }}
-      - run: pytest -v
-```
+A GitHub workflow that relies on an unsupported event — `issues`, `issue_comment`,
+`workflow_run`, `repository_dispatch`, `registry_package` are the usual ones —
+needs another start mechanism on GitVerse; say so when migrating.
 
-Reusable workflow (note: the calling job has no `runs-on` and no `steps`):
+- `types:` narrows an event, for example `release: types: [published, edited]`.
+  Without it every supported type fires.
+- `push` filters: `branches` / `branches-ignore`, `tags` / `tags-ignore`,
+  `paths` / `paths-ignore`. Patterns may be globs and regular expressions
+  (`v[0-9]+.[0-9]+.[0-9]+`), and a `!` entry excludes.
+- `pull_request` and `pull_request_target` filter by `branches`,
+  `branches-ignore`, `paths`, `paths-ignore`.
+- `schedule:` takes POSIX cron entries. Runs are spaced at least 15 minutes
+  apart on cloud runners and 5 minutes on self-hosted and organization ones.
+- `workflow_dispatch:` inputs carry `description`, `required`, `default` and a
+  `type`: a string by default, `boolean`, `number`, or `choice` with `options`.
+- `workflow_call:` declares `inputs` (same fields), `outputs`
+  (`value: ${{ jobs.<job>.outputs.<name> }}`) and `secrets` (with `required`).
 
-```yaml
-# .gitverse/workflows/reusable-test.yaml
-name: Reusable Test
-on:
-  workflow_call:
-    inputs:
-      command:
-        description: Test command
-        required: false
-        default: npm test
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: ${{ inputs.command }}
+## Expressions, contexts, outputs
 
-# caller
-jobs:
-  call-tests:
-    uses: ./.gitverse/workflows/reusable-test.yaml
+- Expressions go in `${{ }}` inside `if:`, `run:`, `env:` and values.
+- The platform context is `gitverse` (`gitverse.event_name`, `gitverse.actor`,
+  `gitverse.ref`, `gitverse.ref_name`, `gitverse.sha`, `gitverse.repository`,
+  `gitverse.workspace`, `gitverse.head_ref`, `gitverse.event.*`). `github` is
+  kept as an alias for compatibility; write `gitverse` in new files.
+- Other contexts: `env`, `job`, `jobs`, `runner` (`runner.os`), `secrets`,
+  `vars`, `matrix`, `strategy`, `steps`, `inputs`.
+- Functions the documentation shows: `startsWith`, `hashFiles`, `toJSON`,
+  `always()`, `failure()`, `!`, `&&`, `||`. Anything else is unverified — check
+  it on the platform before relying on it.
+- A step publishes outputs by writing `name=value` lines to `$GITVERSE_OUTPUT`
+  and gets an `id`; later steps and jobs read `${{ steps.<id>.outputs.<name> }}`
+  and `${{ needs.<job>.outputs.<name> }}` through the job's `outputs:` map.
+
+## Runners
+
+`runs-on:` is matched against runner labels; with several labels the runner must
+carry all of them.
+
+| Runner | Label | Facts |
+|---|---|---|
+| cloud | `ubuntu-latest` | an isolated container on Ubuntu 24.04, removed after the job; no `docker.sock`; no private network; nothing kept between jobs |
+| self-hosted, host mode | `self-hosted`, `linux`, `windows`, `macos`, `x64`, `arm64` (suffix `:host` in the label list) | the job runs on the machine that runs the runner |
+| self-hosted, container mode | `img-ubuntu-latest`, `img-ubuntu-22.04`, `img-ubuntu-20.04` | the job runs in a container built from the image the label names |
+| organization | registered at the organization level | the same runner program, shared by the repositories of one organization |
+
+- Start with `ubuntu-latest`. Move to a self-hosted or organization runner when
+  the job needs the Docker daemon or Compose, a private network, special
+  hardware, more than 30 minutes, or your own resource limits.
+- The self-hosted program is `act_runner`: `./act_runner register`
+  (`--no-interactive --instance https://gitverse.ru --token … --name … --labels …`),
+  then `./act_runner daemon --config config.yaml`;
+  `./act_runner generate-config > config.yaml` writes a commented config.
+  `runner.capacity` sets how many jobs it runs at once, `runner.timeout` the job
+  time limit, `cache.enabled` turns `actions/cache` on.
+- The old instance address `https://gitverse.ru/sc` is being retired during
+  2026; a runner registered with it has to be registered again.
+- A self-hosted runner executes workflow code on your machines. Never point one
+  at sensitive resources and let untrusted workflows or fork changes use it.
+
+Details, Docker image of the runner, systemd unit, config fields, label syntax,
+organization access rules and the diagnosis playbook: `references/runners.md`.
+
+## Files between jobs: artifacts and cache
+
+- Jobs do not share a file system. Pass results with
+  `actions/upload-artifact@v4` in the producer and
+  `actions/download-artifact@v4` in the consumer, and connect them with
+  `needs:`. A downloaded artifact lands under the path it was uploaded from.
+- Artifacts live 30 days by default (`retention-days:` changes that) and all
+  repositories together get 500 MB. Upload what a later job or a person needs,
+  not the whole build directory.
+- `actions/cache` restores dependencies between runs. Put a hash of the lock
+  file in `key` (`hashFiles('**/package-lock.json')`) and a prefix in
+  `restore-keys` so a changed lock file falls back to the previous entry.
+- The documentation disagrees on cache in the cloud: the cloud runner page
+  lists caching as unsupported, while the caching manual demonstrates it on
+  `ubuntu-latest`. Keep the install step correct on a cache miss.
+
+## Secrets and variables
+
+- A secret (`secrets.NAME`) is a value that must not be seen — tokens,
+  passwords, keys. A variable (`vars.NAME`) is plain configuration. Secrets are
+  masked in logs, variables are not: never keep a secret in `vars`.
+- Both are created under Settings → "Secrets and variables", at the repository
+  or the organization level. When a name exists at both, the repository wins.
+- Names: Latin letters, digits and `_`, starting with a letter or `_`, unique in
+  their scope, case-insensitive, without the `GITHUB_`, `GITLAB_`, `GITEA_` and
+  `GITVERSE_` prefixes.
+- A reusable workflow receives secrets explicitly
+  (`secrets: { token: ${{ secrets.X }} }`) or all at once (`secrets: inherit`).
+- A personal access token comes from the profile settings, tab "Управление
+  токенами", and is shown once: store it as a secret right away.
+
+## Building images
+
+- Cloud runners have no Docker daemon: `docker build`, `docker compose` and
+  Docker-based actions that need one do not work there.
+- To build and push an image from `ubuntu-latest`, use Kaniko, which builds
+  without a daemon:
+
+  ```yaml
+  - name: Build and push
+    uses: docker://gcr.io/kaniko-project/executor:v1.24.0
+    env:
+      DOCKER_CONFIG: ${{ gitverse.workspace }}/.docker
     with:
-      command: npm test
-```
+      args: >-
+        --context=dir://${{ gitverse.workspace }}
+        --dockerfile=Dockerfile
+        --destination=registry.example.com/acme/catalog:${{ gitverse.ref_name }}
+  ```
 
-Manual deploy with inputs:
+  Registry credentials go in `DOCKER_CONFIG` first (a `docker/login-action@v3`
+  step with `registry`, `username`, `password` from secrets is what the docs
+  show).
+- Docker daemon, Compose, multi-stage builds that need it: a self-hosted or
+  organization runner.
+- Actions of your own for cloud runners should be composite
+  (`runs: using: composite`): they run directly in the runner. A Docker-based
+  action is built once and then reused from cache even after its Dockerfile
+  changes; only a self-hosted runner can be told to rebuild
+  (`container.force_rebuild: true`, at the cost of build time).
+- A 401 while the runner pulls an image usually means `DOCKER_USERNAME` and
+  `DOCKER_PASSWORD` are not both set, or are set at a different level than the
+  workflow runs at.
 
-```yaml
-on:
-  workflow_dispatch:
-    inputs:
-      environment:
-        type: choice
-        options: [staging, production]
-        default: staging
-        description: Target environment
-      version:
-        required: true
-        default: latest
-        description: Version or image tag to deploy
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - run: ./scripts/deploy.sh "${{ inputs.environment }}" "${{ inputs.version }}"
-```
+## Reuse: workflows and actions
 
-Docker on self-hosted:
+- A reusable workflow has `on: workflow_call:` with its inputs, outputs and
+  secrets. The caller has a job with `uses:` instead of `steps:`:
 
-```yaml
-jobs:
-  docker:
-    runs-on: self-hosted
-    steps:
-      - uses: actions/checkout@v5
-      - run: docker build -t "${{ vars.REGISTRY_URL }}/myapp:${{ gitverse.sha }}" .
-      - run: echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login -u "${{ secrets.REGISTRY_USER }}" --password-stdin "${{ vars.REGISTRY_URL }}"
-      - run: docker push "${{ vars.REGISTRY_URL }}/myapp:${{ gitverse.sha }}"
-```
+  ```yaml
+  jobs:
+    verify:
+      uses: ./.gitverse/workflows/verify.yaml
+      with:
+        java: "21"
+      secrets: inherit
+  ```
 
-Build then deploy with `needs` and gate:
+  `uses:` also takes `owner/repo/.gitverse/workflows/<file>@<ref>`; private
+  repositories of one organization can be called this way too.
+- A local action is referenced by path, `uses: ./.gitverse/actions/<name>`.
+  A repository that is itself an action keeps a file named `actions.yaml` in
+  its root and is referenced as `owner/repo@tag`.
 
-```yaml
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: npm ci && npm run build
-      - uses: actions/upload-artifact@v4
-        with: { name: dist, path: dist }
-  deploy:
-    needs: build
-    if: ${{ gitverse.ref_name == 'master' && gitverse.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: dist, path: dist }
-      - run: ./scripts/deploy.sh dist
-```
-
-SSH deploy:
+## Matrix
 
 ```yaml
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.VM_PUBLIC_IP }}
-          username: ${{ secrets.VM_USERNAME }}
-          password: ${{ secrets.VM_PASSWORD }}
-          port: ${{ secrets.VM_PORT }}
-          script: |
-            cd /srv/myapp
-            ./deploy.sh
+strategy:
+  fail-fast: false
+  max-parallel: 2
+  matrix:
+    os: [ubuntu-latest, self-hosted]
+    java: ["17", "21"]
+    include:
+      - os: ubuntu-latest
+        java: "24-ea"
+        experimental: true
+    exclude:
+      - os: self-hosted
+        java: "21"
 ```
 
-Slack notification with job status:
+- Every combination of the matrix keys becomes its own job; `${{ matrix.<key> }}`
+  reads the values. `include` adds or extends combinations, `exclude` removes.
+- One workflow can generate at most 256 jobs this way, and GitVerse currently
+  runs at most 2 jobs of a matrix at the same time.
+- `fail-fast: false` keeps the remaining combinations running after one fails;
+  `continue-on-error: ${{ matrix.experimental }}` marks an entry as allowed to
+  fail.
 
-```yaml
-  notify:
-    needs: build
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: rtCamp/action-slack-notify@v2
-        env:
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
-          SLACK_CHANNEL: ci-alerts
-          SLACK_COLOR: ${{ job.status }}
-          SLACK_MESSAGE: "Build job ${{ needs.build.result }}"
-```
+## Limits at a glance
 
-Release from a tag (GitVerse Release Action; needs a public API key secret with Repositories → write scope):
+| What | Limit |
+|---|---|
+| build minutes per month, per user or organization | private repositories 500, public 1000 |
+| the same for a verified organization | private 1000, public 2000 |
+| one cloud job | 30 minutes at most (the syntax page names 15 minutes as the default `timeout-minutes`) |
+| one self-hosted job | 3 hours by default |
+| artifacts | 500 MB in total, kept 30 days |
+| matrix | 256 jobs per workflow |
+| scheduled runs | every 15 minutes in the cloud, every 5 on own runners |
 
-```yaml
-on:
-  push:
-    tags: ['*']
-jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/create-release@v1
-        with:
-          api_key: ${{ secrets.GITVERSE_API_KEY }}
-          title: Release v1.0.0
-          body: |
-            ## Changes
-            - Added multi-file upload
-          files: |
-            dist/app.zip
-          draft: false
-          pre_release: false
-```
+Usage is shown under Settings → Limits → "Облачные раннеры". Split a pipeline
+into workflows linked by artifacts, or move it to a self-hosted runner, when it
+does not fit.
 
-Deploy patterns for Cloud.ru Container Apps and Kubernetes (kubectl), GitVerse Pages specifics, GitLab/Jenkins migration tables, package cleanup, and status badges: read `references/migration-deploy.md`.
+## When a run misbehaves
 
-# Debugging quick hits (from GitVerse FAQ)
+- Nothing starts: is CI/CD switched on, is the file in a scanned directory, is
+  the event a supported one, is the file on the main branch for a manual run?
+- A job waits and is then cancelled: no runner matched. Compare `runs-on` with
+  the labels under Settings → Runners, check that the runner is online and has
+  free `capacity`, and check the cloud minutes left.
+- A manual run has no button: the file is missing from the main branch.
+- A step that needs the repository fails: `actions/checkout` is missing or runs
+  after it.
+- A `docker` command fails on `ubuntu-latest`: there is no daemon; switch to
+  Kaniko or to an own runner.
+- An action behaves differently than on GitHub: it may use an unsupported
+  context or event; log `${{ toJSON(gitverse) }}` in a step to see what the
+  platform passes.
+- The code editor on GitVerse highlights YAML and structure errors while you
+  edit; the CI/CD tab lists runs with filters by event, branch and user; a run
+  that has not finished can be cancelled, a finished one deleted.
 
-- Job stuck "Pending" then "Cancelled": no runner matches the `runs-on` label — check label spelling, runner status (Idle/Building/Unavailable), and cloud minute limits.
-- Workflow does not start at all: CI/CD toggle off in repo settings, the repo is a mirror, or a `workflow_dispatch` file is not on the default branch.
-- 401 when pulling a Docker image on a runner: check that both `DOCKER_USERNAME` and `DOCKER_PASSWORD` are set (and correct) at the right scope.
-- `deploy-pages` fails: Pages source in repo settings must be set to "Workflow".
+## Before handing the file over
 
-# Validation checklist
+- The file parses, job ids are stable identifiers (not display names), every
+  job has `runs-on`, and `needs` expresses the real order.
+- The commands come from the repository — `pom.xml` scripts, `Makefile`
+  targets, `package.json` scripts — not invented.
+- No deploy, publish or cleanup step unless the user asked for it or the
+  repository already had one.
+- Every `secrets.*` and `vars.*` the file reads is listed for the user to
+  create, with the level it has to be at.
+- Anything assumed rather than read in the documentation is named as such,
+  with how to check it on the platform.
+- When a manual verification is wanted, say which workflow to run and what to
+  look at; trigger it yourself only when asked.
 
-Before finalizing a workflow, verify:
+## Reference files — read on demand
 
-- YAML parses (run a safe_load check via Bash, not just by eye).
-- File is under `.gitverse/workflows/`; CI/CD is enabled for the repo; repo is not a mirror.
-- Triggers match requested behavior and use only supported trigger types/activity types.
-- Every normal job has `runs-on`; reusable-workflow caller jobs have no `runs-on`.
-- `actions/checkout` exists before repository-dependent commands.
-- `needs` preserves required ordering.
-- Artifacts are uploaded/downloaded explicitly; sizes fit the 500 MB / 30-day limits.
-- Secrets and vars are identified for the final response; no reserved prefixes.
-- Docker usage is compatible with the runner choice; `ubuntu-latest` Docker builds use Kaniko.
-- `ubuntu-latest` jobs fit the 30-minute hard cap (default 15); cloud minute budget considered.
-- Referenced files/scripts/manifests/package files exist.
-- No hardcoded tokens, passwords, kubeconfigs, or SSH keys.
-- Matrix sizes ≤ 256 combinations; `max-parallel` used if runner load must be bounded.
-- Manual inputs have descriptions/defaults where useful.
-- Any uncertain GitVerse context fields or features are marked as assumptions.
-- If the workflow was pushed and GitVerse MCP tools are available, confirm the run actually started with `mcp__gitverse__actions_list` instead of assuming success.
-
-# Output contract
-
-When creating or modifying workflows, produce:
-
-- Created/changed `.gitverse/workflows/*.yaml` files.
-- Short summary of workflow behavior.
-- Required GitVerse secrets.
-- Required GitVerse variables.
-- Required runner labels.
-- Assumptions.
-- Validation performed.
-- Unresolved platform questions or manual setup, if any.
-
----
-
-Sources: GitVerse CI/CD documentation (verified November 2026) —
-[workflow syntax](https://gitverse.ru/docs/cicd/docs/workflow),
-[triggers](https://gitverse.ru/docs/cicd/docs/triggers),
-[context](https://gitverse.ru/docs/cicd/docs/context),
-[runners](https://gitverse.ru/docs/cicd/docs/runners) (cloud-hosted, self-hosted, organization),
-[secrets and variables](https://gitverse.ru/docs/cicd/docs/secrets-and-variables),
-[limits](https://gitverse.ru/docs/cicd/docs/limits),
-[manuals](https://gitverse.ru/docs/cicd/manuals) (artifacts, caching, matrix, releases, deployment, migration guides, status badge),
-[FAQ](https://gitverse.ru/docs/cicd/faq),
-[GitVerse Pages via workflow](https://gitverse.ru/docs/pages/docs/from-workflow),
-and the [starter-workflows](https://gitverse.ru/actions/starter-workflows) repository.
-Adapted from the [gitverse/skills](https://gitverse.ru/gitverse/skills) marketplace catalog (`gitverse-cicd-workflows`).
+- `references/triggers-syntax.md` — the full trigger table, every workflow, job
+  and step key, `workflow_dispatch` inputs, `workflow_call`, contexts and
+  matrix details, and a pattern for logging events.
+- `references/runners.md` — runner types, what a cloud runner has and lacks,
+  `act_runner` registration and start, labels, `config.yaml`, organization
+  runners, monitoring, a diagnosis playbook and security notes.
+- `references/migration-deploy.md` — moving from GitHub Actions, GitLab CI and
+  Jenkins; deploy to Cloud.ru and Kubernetes; GitVerse Pages; releases and
+  package cleanup; the run-result link; status badges; notifications; places
+  where the documentation disagrees with itself.

@@ -93,15 +93,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Prepare Kaniko credentials
-        run: |
-          mkdir -p "${{ gitverse.workspace }}/.docker"
-          AUTH=$(echo -n "${{ secrets.CLOUD_RU_USERNAME }}:${{ secrets.CLOUD_RU_PASSWORD }}" | base64 -w0)
-          cat > "${{ gitverse.workspace }}/.docker/config.json" <<EOF
-          {"auths":{"${{ secrets.CLOUD_RU_REGISTRY }}":{"auth":"${AUTH}"}}}
-          EOF
-          chmod 600 "${{ gitverse.workspace }}/.docker/config.json"
+      - name: Write registry login for Kaniko
         shell: bash
+        run: |
+          DOCKER_DIR="${{ gitverse.workspace }}/.docker"
+          mkdir -p "$DOCKER_DIR"
+          AUTH=$(printf '%s:%s' "${{ secrets.CLOUD_RU_USERNAME }}" "${{ secrets.CLOUD_RU_PASSWORD }}" | base64 -w0)
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "${{ secrets.CLOUD_RU_REGISTRY }}" "$AUTH" > "$DOCKER_DIR/config.json"
+          chmod 600 "$DOCKER_DIR/config.json"
       - name: Build and push via Kaniko
         uses: docker://gcr.io/kaniko-project/executor:v1.24.0
         env:
@@ -147,11 +146,12 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install kubectl
         run: bash ./distribution/dependencies/install_k8s_dependencies.sh
-      - name: Configure kubeconfig
+      - name: Store the cluster credentials
+        shell: bash
         run: |
+          umask 077
           mkdir -p ~/.kube
-          echo "${{ secrets.KUBE_CONFIG }}" > ~/.kube/config
-          chmod 600 ~/.kube/config
+          printf '%s' "${{ secrets.KUBE_CONFIG }}" > ~/.kube/config
       - run: kubectl get nodes && kubectl get ns
       - name: Apply manifests
         run: |
@@ -188,7 +188,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: npm ci && npm run build
+      - name: Install site dependencies
+        run: npm ci
+      - name: Build the static site
+        run: npm run build
       - uses: actions/upload-pages-artifact
         with:
           path: dist
@@ -196,11 +199,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - id: deployment
+      - id: publish
         uses: actions/deploy-pages
         with:
           artifact_name: gitverse-pages
-      - run: echo "page_url=${{ steps.deployment.outputs.page_url }}"
+      - run: echo "Published at ${{ steps.publish.outputs.page_url }}"
 ```
 
 Site updates only from workflow runs once Source = Workflow. Templates
