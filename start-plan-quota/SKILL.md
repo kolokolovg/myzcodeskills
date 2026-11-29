@@ -32,6 +32,9 @@ Paths are relative to this skill's base directory.
 The exit code repeats the last line: `0` at least one `-start` twin, `1` the
 regular agents, `2` the script could not tell — then use the regular agent.
 
+An agent type and `--model` must be a plain name (letters, digits, `_`, `-`,
+`.`); anything else ends with exit code `2`.
+
 An explicit instruction from the user about which plan to use overrides the
 verdict.
 
@@ -67,9 +70,12 @@ verdict: launch explorer-start, fixer, fuzzer
 States other than `ACTIVE` mean the regular agents: `NO_PLAN`, `PENDING` (the
 grant is not in effect yet), `EXPIRED`, `EXHAUSTED`, `TOO_THIN` (enough for a
 lighter agent, not for this one), `MODEL_NOT_COVERED`, `BUSY` (three streams
-are already open on the plan), `UNCHECKED` (the session database is missing or
-cannot be read, so what was spent since the reading is unknown; the plan is
-not given out on a guess).
+are already open on the plan), `UNCHECKED` (the plan is active, but the session
+database is missing or cannot be read, so what was spent since the reading or
+what is running is unknown; the plan is not given out on a guess). Only an
+active plan depends on the database: every other state keeps its own reason
+whatever the database says. In the `--json` report what could not be read is
+`null`, never a zero.
 
 `references/data-sources.md` has the record formats, the measurements and the
 SQL to re-measure them.

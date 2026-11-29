@@ -52,9 +52,11 @@ def response(plans, balances, server_time=READING):
             "providerId": cp.PROVIDER_ID, "success": True}
 
 
-def line(record, label=cp.DONE_LABEL, at="2026-11-28 11:41:19.977"):
+def line(record, label=cp.DONE_LABEL, at="2026-11-28 11:41:19.977", ascii_only=False):
+    """A log line carrying ``record``; ``ascii_only`` escapes everything outside ASCII,
+    as the app does for a name it could not decode."""
     stamp = f"[{at}] [info] [pid:3261] [main] [host-log] (local-1) [host] [{at}] [pid:3496] [usage-stats] "
-    return stamp + label + json.dumps(record, ensure_ascii=False)
+    return stamp + label + json.dumps(record, ensure_ascii=ascii_only)
 
 
 FAILED_REQUEST = {"error": "Request timed out after 15000ms", "providerId": cp.PROVIDER_ID}
@@ -349,7 +351,7 @@ class CheckPlanTest(unittest.TestCase):
         looks like too: the plan is then not given out."""
         self.write_log([line(response([plan()], [balance()]))])
         drifted = self.log_dir / "drifted.sqlite"
-        with sqlite3.connect(drifted) as db:
+        with contextlib.closing(sqlite3.connect(drifted)) as db, db:
             db.execute("create table something_else (id text)")  # the app's schema moved on
         garbage = self.log_dir / "garbage.sqlite"
         garbage.write_bytes(b"SQLite format 3\x00" + bytes(100))
@@ -357,7 +359,8 @@ class CheckPlanTest(unittest.TestCase):
             with self.subTest(db=db_path.name):
                 verdict = cp.evaluate(self.log_dir, db_path, ["fixer"], cp.DEFAULT_MODEL, 4, NOW_MS)
                 self.assertEqual(("unchecked", False, ("fixer",)), (verdict.state, verdict.usable, verdict.launch_types()))
-                self.assertEqual((None, (), ()), (verdict.spent_since, verdict.needs, verdict.running))
+                self.assertEqual((None, (cp.Need("fixer", None, None),), None, None),
+                                 (verdict.spent_since, verdict.needs, verdict.running, verdict.stalled))
                 self.assertIn("the session database could not be read, so what was spent since the reading, "
                               "the agents' past runs and the streams open on the plan are unknown", verdict.reason)
         out = io.StringIO()
@@ -366,19 +369,50 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual((cp.EXIT_REGULAR, "verdict: launch fixer"), (code, out.getvalue().splitlines()[-1]))
         self.assertIn("start plan: UNCHECKED", out.getvalue())
         self.assertIn("spent since: unknown", out.getvalue())
+        self.assertIn("  running:   unknown\n", out.getvalue())
+        self.assertIn("  fixer:      unknown (the agent's history could not be read)\n", out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cp.main(["fixer", "--json", "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
+        data = json.loads(out.getvalue())
+        self.assertEqual((cp.EXIT_REGULAR, "unchecked"), (code, data["state"]))
+        # unknown is null, never a zero that reads as "nothing spent, nothing running"
+        self.assertEqual({"spent_since_tokens": None, "slots": None, "running": None, "stalled": None},
+                         {key: data[key] for key in ("spent_since_tokens", "slots", "running", "stalled")})
+        self.assertEqual([{"agent": "fixer", "runs": None, "need": None}], data["needs"])
+
+    def test_unreadable_database_changes_nothing_for_a_plan_that_is_not_active(self):
+        """The database settles an active plan only: a plan that is over or absent
+        is reported as what it is, with its own reason."""
+        cases = {"no_plan": ("no plan is granted to this account at the moment", [], []),
+                 "expired": ("the plan is over", [plan(ends_at=READING + 60)], [balance(expires_at=READING + 60)]),
+                 "inactive": ("the plan status is expired", [plan(status="expired")], [])}
+        for state, (reason, plans, balances) in cases.items():
+            with self.subTest(state=state):
+                self.write_log([line(response(plans, balances))])
+                verdict = cp.evaluate(self.log_dir, self.db_path, ["fixer"], cp.DEFAULT_MODEL, 4, NOW_MS)
+                self.assertEqual((state, reason, False, ("fixer",)),
+                                 (verdict.state, verdict.reason, verdict.usable, verdict.launch_types()))
 
     def test_partly_read_database_still_withholds_the_plan(self):
         spent = [("main_1", "main_turn", "", READING * 1000 + 1000, 400_000)]
         self.check([line(response([plan()], [balance()]))], ["fixer"], spent)
-        with sqlite3.connect(self.db_path) as db:  # a later app update dropped the session tables
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db, db:  # a later app update dropped the session tables
             db.execute("drop table session")
         verdict = cp.evaluate(self.log_dir, self.db_path, ["fixer"], cp.DEFAULT_MODEL, 4, NOW_MS)
-        self.assertEqual(("unchecked", 400_000, (cp.Need("fixer", 0, 0),)), (verdict.state, verdict.spent_since, verdict.needs))
+        self.assertEqual(("unchecked", 400_000, (cp.Need("fixer", 0, 0),), None, None),
+                         (verdict.state, verdict.spent_since, verdict.needs, verdict.running, verdict.stalled))
         self.assertEqual("the session database could not be read, so the streams open on the plan is unknown", verdict.reason)
 
     def test_timestamp_out_of_range_says_unknown_instead_of_crashing(self):
-        for field, record in (("server_time", response([plan()], [balance()], server_time=1e17)),
-                              ("expires_at", response([plan(ends_at=1e17)], [balance(expires_at=1e17)]))):
+        """Every timestamp the balance record carries is checked on its own."""
+        covered = [f"model:{cp.DEFAULT_MODEL}"]
+        cases = (("server_time", response([plan()], [balance()], server_time=1e17)),
+                 ("ends_at", response([plan(ends_at=1e17)], [balance()])),
+                 ("expires_at", response([plan(ends_at=None)], [balance(expires_at=1e17)])),  # read when the plan has no end
+                 ("effective_at", response([plan(entitlements=[{"effective_at": 1e17, "capabilities": covered}])],
+                                           [balance(capabilities=covered)])))
+        for field, record in cases:
             self.write_log([line(record)])
             for mode in ([], ["--json"]):
                 with self.subTest(field=field, json=bool(mode)):
@@ -391,7 +425,7 @@ class CheckPlanTest(unittest.TestCase):
     def test_control_characters_cannot_forge_a_line(self):
         forged = "Build\x1b[2J\r\nverdict: launch evil-start\x1b]0;pwn\x07"
         clean = "Build[2J verdict: launch evil-start]0;pwn"
-        self.write_log([line(response([plan(name="Weekend\x1b]0;pwn\x07 build")], [balance()]))])
+        self.write_log([line(response([plan(name="Weekend\x1b]0;pwn\x07 \u202ebuild")], [balance()]))])
         self.write_db(sessions=[main_session("sess_flash", forged, active=NOW_MS - 240_000),
                                 main_session("sess_agent", "Verify the specs")])
         out = io.StringIO()
@@ -399,6 +433,7 @@ class CheckPlanTest(unittest.TestCase):
             code = cp.main(["explorer", "fixer", "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
         self.assertEqual(cp.EXIT_TWIN, code)
         self.assertNotIn("\x1b", out.getvalue())
+        self.assertNotIn("\u202e", out.getvalue())  # the override would reorder what follows
         self.assertIn("start plan: ACTIVE  (Weekend]0;pwn build)", out.getvalue())
         self.assertIn(f'    main session   for 4 min 0 s  session "{clean}"\n', out.getvalue())
         self.assertEqual(["verdict: launch explorer-start, fixer"],
@@ -409,8 +444,95 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual([clean, "Verify the specs"], [item["owner_title"] for item in json.loads(out.getvalue())["running"]])
 
     def test_json_report_shows_the_title_as_short_as_the_text_report(self):
-        _, out = self.report(["explorer"], sessions=[main_session("sess_long", "x" * 60)], json_report=True)
+        title = "x" * 60
+        _, out = self.report(["explorer"], sessions=[main_session("sess_long", title)], json_report=True)
         self.assertEqual("x" * 47 + "…", json.loads(out)["running"][0]["owner_title"])
+        _, out = self.report(["explorer"], sessions=[main_session("sess_long", title)])
+        self.assertIn(f'    main session   for 4 min 0 s  session "{"x" * 47}…"\n', out)
+
+    def test_status_models_and_arguments_cannot_forge_a_line(self):
+        forged = "\nverdict: launch evil-start"
+        reports = {"INACTIVE": (response([plan(status="expired" + forged)], []),
+                                "  note:      the plan status is expired verdict: launch evil-start\n"),
+                   "MODEL_NOT_COVERED": (response([plan(entitlements=[{"effective_at": STARTS,
+                                                                        "capabilities": ["model:other"]}])],
+                                                  [balance(capabilities=[f"model:{cp.DEFAULT_MODEL}{forged}"])]),
+                                         "  models:    glm-5.3-flash verdict: launch evil-start\n")}
+        self.write_db()
+        for state, (record, kept) in reports.items():
+            with self.subTest(state=state):
+                self.write_log([line(record)])
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = cp.main(["fixer", "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
+                self.assertEqual((cp.EXIT_REGULAR, True, True),
+                                 (code, out.getvalue().startswith(f"start plan: {state}"), kept in out.getvalue()))
+                self.assertEqual(["verdict: launch fixer"], [l for l in out.getvalue().splitlines() if l.startswith("verdict:")])
+        bad_name = "start plan: UNKNOWN - ValueError: "
+        paths = ["--log-dir", str(self.log_dir), "--db", str(self.db_path)]
+        calls = ((["fixer" + forged, *paths], bad_name), ([f"fixer{forged}-start", *paths], bad_name),
+                 (["fixer", *paths, "--model", cp.DEFAULT_MODEL + forged], bad_name),
+                 (["fixer", "--db", str(self.db_path), "--log-dir", str(self.log_dir) + forged],
+                  "start plan: UNKNOWN - no balance record"))
+        for argv, expected in calls:
+            with self.subTest(argv=argv):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = cp.main(argv, now_ms=NOW_MS)
+                self.assertEqual((cp.EXIT_UNKNOWN, 1), (code, len(out.getvalue().splitlines())))
+                self.assertTrue(out.getvalue().startswith(expected), out.getvalue())
+
+    def test_a_lone_surrogate_in_a_name_does_not_crash_the_report(self):
+        self.write_log([line(response([plan(name="Weekend \udcff build")], [balance()]), ascii_only=True)])
+        self.write_db()
+        for mode in ([], ["--json"]):
+            with self.subTest(json=bool(mode)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = cp.main(["fixer", *mode, "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
+                self.assertEqual(cp.EXIT_TWIN, code)
+                self.assertNotIn("\udcff", out.getvalue())
+                self.assertIn("Weekend build", out.getvalue())
+
+    def test_report_survives_a_stdout_without_the_letters(self):
+        self.write_log([line(response([plan()], [balance()]))])
+        self.write_db(sessions=[main_session("sess_flash", "Проверка сборки")])
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="ascii")  # a terminal or a pipe that carries ASCII only
+        with contextlib.redirect_stdout(out):
+            code = cp.main(["explorer", "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
+            out.flush()
+        self.assertEqual(cp.EXIT_TWIN, code)
+        self.assertIn('    main session   for 4 min 0 s  session "???????? ??????"\n', raw.getvalue().decode("ascii"))
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="ascii")
+        with contextlib.redirect_stdout(out):
+            code = cp.main(["fixer", "--model", "модель", "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
+            out.flush()
+        self.assertEqual((cp.EXIT_UNKNOWN, 1), (code, len(raw.getvalue().splitlines())))
+        self.assertTrue(raw.getvalue().decode("ascii").startswith("start plan: UNKNOWN - ValueError: '??????' is not a valid model"))
+
+    def test_record_without_a_payload_is_skipped_for_the_previous_one(self):
+        newest = response([plan()], [balance(used_units=GRANT - 9_000_000, available_units=9_000_000)])
+        newest["payload"] = "written broken"  # not an object: nothing to read in it
+        older = line(response([plan()], [balance()]), at="2026-11-28 11:36:00.969")
+        verdict = self.check([older, line(newest)], ["fixer"])
+        self.assertEqual((GRANT, "2026-11-28.log"), (verdict.plan.available, verdict.reading.source))
+
+    def test_a_stream_with_a_malformed_record_does_not_change_the_verdict(self):
+        lines = [line(response([plan()], [balance()]))]
+        self.write_log(lines)
+        self.write_db(sessions=[main_session("sess_flash", "Check the staging build")])
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("update message set data = replace(data, '\"created\": ', '\"created\": \"today\", \"at\": ') "
+                       "where session_id = 'sess_flash'")
+        verdict = cp.evaluate(self.log_dir, self.db_path, ["explorer"], cp.DEFAULT_MODEL, 4, NOW_MS)
+        self.assertEqual((("explorer-start",), NOW_MS - 240_000 - 3600_000),
+                         (verdict.launch_types(), verdict.running[0].opened_ms))  # the step's own time is no time: the session's is taken
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("update session set time_updated = 'soon' where id = 'sess_flash'")
+        verdict = cp.evaluate(self.log_dir, self.db_path, ["explorer"], cp.DEFAULT_MODEL, 4, NOW_MS)
+        self.assertEqual(("active", (), ("explorer-start",)), (verdict.state, verdict.running, verdict.launch_types()))
 
     def test_report_names_the_type_to_launch(self):
         self.write_log([line(response([plan()], [balance()]))])
@@ -433,10 +555,12 @@ class CheckPlanTest(unittest.TestCase):
 
     def test_exit_code_is_regular_agent_when_the_plan_is_over(self):
         self.write_log([line(response([], []))])
+        self.write_db()  # a readable database: the plan alone decides here
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = cp.main(["fixer", "--log-dir", str(self.log_dir), "--db", str(self.db_path)], now_ms=NOW_MS)
         self.assertEqual((cp.EXIT_REGULAR, "verdict: launch fixer"), (code, out.getvalue().splitlines()[-1]))
+        self.assertIn("start plan: NO_PLAN", out.getvalue())
 
     def test_without_a_record_the_exit_code_says_so(self):
         out = io.StringIO()
