@@ -23,6 +23,7 @@ import math
 import os
 import sqlite3
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +43,12 @@ MAX_PARALLEL = 3
 # was closed or restarted before it could record the outcome. A living run can stay
 # silent for one model request (13 minutes seen) or one tool call (10 minutes at most).
 STALE_AFTER_MS = 30 * 60 * 1000
+# The last moment time.strftime prints: the end of year 9999. A later timestamp in a record is no time.
+MAX_TIME_MS = 253402300799 * 1000
+# A session title is shown this long.
+TITLE_LENGTH = 48
+# Characters that reorder or hide text; they are dropped from everything printed.
+BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 DONE_LABEL = "billing/balance 请求完成 "
 FAIL_LABEL = "billing/balance 请求失败 "
@@ -133,6 +140,33 @@ def _int(value) -> int:
     return 0 if number is None else int(number)
 
 
+def _ms(seconds) -> int | None:
+    """Seconds since the epoch as milliseconds; ``None`` when the field is absent.
+
+    A number that is no time at all (not finite, negative, beyond year 9999) is an
+    error: the record cannot be trusted, and the caller gets ``EXIT_UNKNOWN``.
+    """
+    number = _number(seconds)
+    if number is None:
+        return None
+    if not 0 <= number * 1000 <= MAX_TIME_MS:
+        raise ValueError(f"timestamp out of range: {seconds!r}")
+    return int(number * 1000)
+
+
+def _line(text) -> str:
+    """Text for the report, on one line: line breaks become spaces, other control
+    characters and bidirectional overrides are dropped, so nothing forges a line."""
+    kept = (" " if ch in "\n\r\t\v\f" else "" if unicodedata.category(ch) == "Cc" or ch in BIDI_CONTROLS else ch
+            for ch in ("" if text is None else str(text)))
+    return " ".join("".join(kept).split())
+
+
+def _short(title: str) -> str:
+    """A session title as the report shows it."""
+    return title if len(title) <= TITLE_LENGTH else title[:TITLE_LENGTH - 1].rstrip() + "…"
+
+
 def parse_record(line: str) -> tuple[bool, dict] | None:
     """``(succeeded, record)`` for a balance line about the plan, else ``None``."""
     for succeeded, label in ((True, DONE_LABEL), (False, FAIL_LABEL)):
@@ -150,9 +184,9 @@ def parse_record(line: str) -> tuple[bool, dict] | None:
 
 def reading_time_ms(record: dict, line: str) -> int | None:
     data = (record.get("payload") or {}).get("data")
-    server_time = _number(data.get("server_time")) if isinstance(data, dict) else None
+    server_time = _ms(data.get("server_time")) if isinstance(data, dict) else None
     if server_time is not None:
-        return int(server_time * 1000)
+        return server_time
     try:
         return int(time.mktime(time.strptime(line[1:1 + LOG_LINE_TIME_LENGTH], LOG_LINE_TIME)) * 1000)
     except (ValueError, OverflowError):
@@ -217,12 +251,12 @@ def assess_plan(data: dict, model: str, now_ms: int) -> Plan:
     live, starting, ending = [], [], []
     for plan in active:
         own = [b for b in balances if _same_plan(b, plan)]
-        effective = [v for v in (_number(e.get("effective_at")) for e in _items(plan.get("entitlements"))) if v is not None]
-        ends = _number(plan.get("ends_at"))
+        effective = [v for v in (_ms(e.get("effective_at")) for e in _items(plan.get("entitlements"))) if v is not None]
+        ends = _ms(plan.get("ends_at"))
         if ends is None:
-            ends = max((_number(b.get("expires_at")) for b in own if _number(b.get("expires_at")) is not None), default=None)
-        entry = (plan, own, None if ends is None else int(ends * 1000), int(min(effective) * 1000) if effective else None)
-        if effective and min(effective) * 1000 > now_ms:
+            ends = max((_ms(b.get("expires_at")) for b in own if _ms(b.get("expires_at")) is not None), default=None)
+        entry = (plan, own, ends, min(effective) if effective else None)
+        if effective and min(effective) > now_ms:
             starting.append(entry)
         elif entry[2] is not None and entry[2] <= now_ms:
             ending.append(entry)
@@ -240,7 +274,7 @@ def assess_plan(data: dict, model: str, now_ms: int) -> Plan:
             return Plan("expired", "the plan is over", expires_ms=ends_at(ending))
         return Plan("no_balance", "the plan is active but has nothing to spend")
 
-    name = str(live[0][0].get("name") or live[0][0].get("plan_id") or "")
+    name = _line(str(live[0][0].get("name") or live[0][0].get("plan_id") or ""))
     models = tuple(sorted({str(c).split(":", 1)[1].lower()
                            for _, own, _, _ in live for b in own for c in b.get("capabilities") or []
                            if isinstance(c, str) and c.lower().startswith("model:")}))
@@ -310,8 +344,11 @@ def quantile(values: list[int], q: float) -> int:
     return round(ordered[low] + (ordered[high] - ordered[low]) * (position - low))
 
 
-def need_for(db_path: Path, agent: str) -> Need:
+def need_for(db_path: Path, agent: str) -> Need | None:
+    """The need, or ``None`` when the history cannot be read."""
     runs = past_runs(db_path, agent)
+    if runs is None:
+        return None
     if not runs:
         return Need(agent, 0, 0)
     return Need(agent, len(runs), math.ceil(quantile(runs, APPETITE_QUANTILE) * METERING_FACTOR))
@@ -375,18 +412,23 @@ def active_streams(db_path: Path, now_ms: int) -> tuple[list[Stream], int] | Non
         if active <= now_ms - STALE_AFTER_MS:
             stalled += 1
         elif kind == "subagent_child":
-            live.append(Stream(session, "agent", agent.removeprefix(AGENT_DB_PREFIX) or "?", parent, parent_title, created, active))
+            live.append(Stream(session, "agent", _line(str(agent).removeprefix(AGENT_DB_PREFIX)) or "?",
+                               parent, _line(parent_title), created, active))
         else:
-            name = "main session" if kind in ("interactive", "fork") else kind.replace("_", " ")
-            live.append(Stream(session, "session", name, session, title, opened or created, active))
+            name = "main session" if kind in ("interactive", "fork") else _line(kind.replace("_", " "))
+            live.append(Stream(session, "session", name, session, _line(title), opened or created, active))
     live.sort(key=lambda stream: stream.opened_ms)
     return live, stalled
 
 
 def decide(reading: Reading, plan: Plan, agents: list[str], needs: tuple[Need, ...],
-           spent: int | None, running: tuple[Stream, ...], stalled: int, now_ms: int) -> Verdict:
+           spent: int | None, running: tuple[Stream, ...], stalled: int, now_ms: int,
+           unreadable: str = "") -> Verdict:
+    """The verdict; ``unreadable`` says what the session database could not tell."""
     state, reason, twins = plan.state, plan.reason, 0
-    if state == "active":
+    if unreadable:
+        state, reason = "unchecked", unreadable
+    elif state == "active":
         spent_units = 0 if spent is None else math.ceil(spent * METERING_FACTOR)
         estimated = plan.available - spent_units
         required = sum(need.need for need in needs)
@@ -419,14 +461,19 @@ def evaluate(log_dir: Path, db_path: Path, agents: list[str], model: str = DEFAU
     if reading is None:
         return None
     plan = assess_plan(reading.data, model, now)
-    spent, needs, running, stalled = None, (), (), 0
-    if plan.state == "active":
-        spent = spent_since(db_path, reading.at_ms)
-        needs = tuple(need_for(db_path, agent) for agent in agents)
-        counted = active_streams(db_path, now)
-        if counted is not None:
-            running, stalled = tuple(counted[0]), counted[1]
-    return decide(reading, plan, agents, needs, spent, running, stalled, now)
+    spent = spent_since(db_path, reading.at_ms)
+    wants = [need_for(db_path, agent) for agent in agents]
+    counted = active_streams(db_path, now)
+    # A database that cannot be read must not pass for "nothing was spent on the plan".
+    unknown = [what for what, known in (("what was spent since the reading", spent is not None),
+                                        ("the agents' past runs", None not in wants),
+                                        ("the streams open on the plan", counted is not None)) if not known]
+    unreadable = ""
+    if unknown:
+        joined = ", ".join(unknown[:-1]) + " and " + unknown[-1] if len(unknown) > 1 else unknown[0]
+        unreadable = f"the session database could not be read, so {joined} {'are' if len(unknown) > 1 else 'is'} unknown"
+    return decide(reading, plan, agents, tuple(need for need in wants if need is not None), spent,
+                  () if counted is None else tuple(counted[0]), 0 if counted is None else counted[1], now, unreadable)
 
 
 def format_duration(ms: int) -> str:
@@ -453,8 +500,7 @@ def _where(stream: Stream) -> str:
         return "this session"
     if not stream.owner_title:
         return f"session {stream.owner}"
-    title = stream.owner_title if len(stream.owner_title) <= 48 else stream.owner_title[:47].rstrip() + "…"
-    return f'session "{title}"'
+    return f'session "{_short(stream.owner_title)}"'
 
 
 def render(verdict: Verdict) -> str:
@@ -525,7 +571,7 @@ def to_dict(verdict: Verdict) -> dict:
         "needs": [{"agent": need.agent, "runs": need.runs, "need": need.need} for need in verdict.needs],
         "slots": {"limit": MAX_PARALLEL, "taken": len(verdict.running), "free": max(0, MAX_PARALLEL - len(verdict.running))},
         "running": [{"kind": stream.kind, "name": stream.name, "session": stream.session,
-                     "owner": stream.owner, "owner_title": stream.owner_title,
+                     "owner": stream.owner, "owner_title": _short(stream.owner_title),
                      "opened": format_iso(stream.opened_ms), "active": format_iso(stream.active_ms)}
                     for stream in verdict.running],
         "stalled": verdict.stalled,
@@ -552,16 +598,18 @@ def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     zcode_dir = Path(args.zcode_dir)
     log_dir = Path(args.log_dir) if args.log_dir else zcode_dir / "v2" / "logs"
     db_path = Path(args.db) if args.db else zcode_dir / "cli" / "db" / "db.sqlite"
-    try:
+    try:  # an agent runs this: say what went wrong instead of crashing
         verdict = evaluate(log_dir, db_path, args.agents, args.model, args.log_files, now_ms)
-    except Exception as error:  # an agent runs this: say what went wrong instead of crashing
-        verdict, failure = None, f"{type(error).__name__}: {error}"
+        report = None if verdict is None else json.dumps(to_dict(verdict), ensure_ascii=False, indent=2) if args.json else render(verdict)
+    except Exception as error:
+        verdict = None
+        failure = f"{type(error).__name__}: {error}"
     else:
         failure = "no balance record for the plan"
     if verdict is None:
         print(f"start plan: UNKNOWN - {failure} (logs: {log_dir})")
         return EXIT_UNKNOWN
-    print(json.dumps(to_dict(verdict), ensure_ascii=False, indent=2) if args.json else render(verdict))
+    print(report)
     return EXIT_TWIN if verdict.usable else EXIT_REGULAR
 
 

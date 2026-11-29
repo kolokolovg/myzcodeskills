@@ -67,7 +67,9 @@ verdict: launch explorer-start, fixer, fuzzer
 States other than `ACTIVE` mean the regular agents: `NO_PLAN`, `PENDING` (the
 grant is not in effect yet), `EXPIRED`, `EXHAUSTED`, `TOO_THIN` (enough for a
 lighter agent, not for this one), `MODEL_NOT_COVERED`, `BUSY` (three streams
-are already open on the plan).
+are already open on the plan), `UNCHECKED` (the session database is missing or
+cannot be read, so what was spent since the reading is unknown; the plan is
+not given out on a guess).
 
 `references/data-sources.md` has the record formats, the measurements and the
 SQL to re-measure them.
